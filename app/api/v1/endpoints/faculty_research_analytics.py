@@ -137,7 +137,10 @@ def health_status(
     try:
         service.repository.db.execute(text("SELECT 1")).scalar()
     except Exception as e:
-        db_status = f"error: {str(e)}"
+        import logging
+        from app.core.config import get_settings
+        logging.getLogger("analytics.health").error("Database health check failed: %s", e)
+        db_status = "error: database unavailable" if get_settings().is_production else f"error: {type(e).__name__}"
 
     c_stats = get_cache_stats()
     h_stats = get_health_stats()

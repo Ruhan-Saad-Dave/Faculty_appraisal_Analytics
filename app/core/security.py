@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
@@ -6,7 +7,10 @@ import jwt
 from fastapi import HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import inspect, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+
+logger = logging.getLogger("analytics.security")
 
 from app.core.config import get_settings
 from app.core.constants import ALLOWED_ROLES
@@ -137,9 +141,17 @@ def decode_access_token(token: str) -> tuple[dict[str, Any], str]:
         ) from exc
 
 
-def _get_table_names(db: Session) -> set[str]:
+def _get_table_names(db: Session, raise_on_db_error: bool = False) -> set[str]:
     try:
         return set(inspect(db.bind).get_table_names())
+    except SQLAlchemyError as exc:
+        logger.error("Analytics database connection failed while inspecting tables: %s", exc)
+        if raise_on_db_error:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Analytics database is currently unreachable. Verify DATABASE_URL credentials and connectivity.",
+            ) from exc
+        return set()
     except Exception:
         return set()
 
@@ -358,7 +370,7 @@ def authorize_analytics_user(
     payload, auth_provider = decode_access_token(credentials.credentials)
 
     # Real PBAS / demo DB path: authoritative role, active status & dynamic policy from DB
-    if db is not None and "faculty_profiles" in _get_table_names(db):
+    if db is not None and "faculty_profiles" in _get_table_names(db, raise_on_db_error=True):
         profile = _lookup_faculty_profile(db, payload)
         if not profile:
             raise HTTPException(

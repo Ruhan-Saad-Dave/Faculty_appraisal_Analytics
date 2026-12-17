@@ -244,3 +244,22 @@ def test_keycloak_rs256_sso_token_verification_and_db_rbac(tmp_path, monkeypatch
         app.dependency_overrides.clear()
         get_settings.cache_clear()
         engine.dispose()
+
+
+def test_db_connection_error_returns_503_not_jwt_bypass(monkeypatch):
+    """When DB inspection raises OperationalError, Analytics must return 503 instead of bypassing DB RBAC."""
+    from sqlalchemy.exc import OperationalError
+    from app.core import security as sec_mod
+    from app.core.security import create_access_token
+    from app.main import app
+
+    def _boom(_bind):
+        raise OperationalError("SELECT 1", {}, Exception("password authentication failed"))
+
+    monkeypatch.setattr(sec_mod, "inspect", _boom)
+
+    tok = create_access_token({"sub": "sa-1", "email": "superadmin@demo.dypiu.ac.in", "appraisal_role": "super_admin"})
+    client = TestClient(app)
+    resp = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {tok}"})
+    assert resp.status_code == 503
+    assert "unreachable" in resp.json()["detail"].lower()
