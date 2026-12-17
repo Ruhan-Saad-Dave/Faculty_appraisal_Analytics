@@ -7,6 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.models.schema_reflector import SchemaReflector
+from app.utils.entity_resolution import format_department_label, normalize_designation
 
 TEACHING_ROLES = {"faculty", "hod", "director", "dean", "center_head"}
 NON_TEACHING_ROLES = {"non_teaching_staff", "staff", "reporting_officer", "registrar"}
@@ -404,19 +405,29 @@ class HrAnalyticsRepository:
                             p_agg[pname]["score"] = round(p_agg[pname]["score"] + _safe_float(cr.get("score")), 2)
                     dynamic_parts = list(p_agg.values())
 
-                self_max = _safe_float(snap_totals.get("grandMax")) or sum(_safe_float(p.get("max")) for p in dynamic_parts) or 100.0
-            elif form_family == "creative":
-                self_max = 500.0
+                self_max = (
+                    _safe_float(snap_totals.get("effectiveGrandMax"))
+                    or _safe_float(snap_totals.get("grandMax"))
+                    or sum(_safe_float(p.get("max")) for p in dynamic_parts)
+                    or 100.0
+                )
             else:
-                # Standard appraisal practical self max (Part A 180 + Part B 150 + Part C 20 + Part D 20 -> normalize cleanly against 370 or 575 if grand_total > 370)
-                self_max = 370.0
+                snap_eff_max = _safe_float(snap_totals.get("effectiveGrandMax")) or _safe_float(snap_totals.get("grandMax"))
+                if snap_eff_max > 0:
+                    self_max = snap_eff_max
+                elif form_family == "creative":
+                    self_max = 500.0
+                elif selected_year == "2025-2026":
+                    self_max = 550.0
+                else:
+                    self_max = 675.0
 
             status = str(decl.get("status")) if decl and decl.get("status") else ("Draft" if snap else "Not Submitted")
             part_d_status = str(decl.get("part_d_status") or "pending") if decl else "pending"
 
             self_score = _safe_float(decl.get("grand_total")) if decl else _safe_float(snap_totals.get("grandTotal"))
             if self_score > self_max and not is_dynamic:
-                self_max = 575.0
+                self_max = max(self_max, self_score)
 
             hod_score = _safe_float(revs["hod"].get("total_score")) if "hod" in revs else None
             ctr_score = _safe_float(revs["center_head"].get("total_score")) if "center_head" in revs else None
@@ -448,8 +459,8 @@ class HrAnalyticsRepository:
                 "full_name": full_name,
                 "employee_id": emp_id,
                 "school": school or "Unassigned",
-                "department": dept or "—",
-                "designation": desig or "Faculty",
+                "department": format_department_label(dept, school),
+                "designation": normalize_designation(desig),
                 "role": role,
                 "form_family": form_family,
                 "form_label": form_label,

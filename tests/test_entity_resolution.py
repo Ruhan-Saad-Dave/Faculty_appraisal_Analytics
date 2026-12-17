@@ -225,3 +225,94 @@ def test_repositories_collapse_dirty_categories_end_to_end():
     finally:
         db.close()
         engine.dispose()
+
+
+def test_designation_department_amount_and_effective_grand_max():
+    import json
+    from app.repositories.custom_analytics_repository import CustomAnalyticsRepository
+    from app.repositories.hr_analytics_repository import HrAnalyticsRepository
+    from app.schemas.custom_analytics import CustomChartSpec
+    from app.utils.entity_resolution import format_department_label, normalize_designation, parse_safe_amount
+
+    assert normalize_designation("Assistant professor") == "Assistant Professor"
+    assert normalize_designation("Assistant Professor in SoCSEA") == "Assistant Professor"
+    assert normalize_designation("Sr. Assistant Professor") == "Senior Assistant Professor"
+    assert normalize_designation("Associate Professor, hod (Chemical Dept)") == "Associate Professor"
+    assert normalize_designation("Professor , Director") == "Professor"
+    assert normalize_designation(None) == "Not Specified"
+
+    assert format_department_label(None, "SoCSEA") == "SoCSEA (School-level)"
+    assert format_department_label("Mechanical Engineering", "SoEMR") == "Mechanical Engineering"
+
+    assert parse_safe_amount("₹1,50,000") == 150000.0
+    assert parse_safe_amount("000") == 0.0
+    assert parse_safe_amount("NA") == 0.0
+
+    # Verify HR Analytics uses effectiveGrandMax (no 370->575 cliff!) & Custom Dashboard snapshot fallback
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    meta = MetaData()
+    fp = Table(
+        "faculty_profiles", meta,
+        Column("id", Integer, primary_key=True), Column("email", String), Column("full_name", String),
+        Column("employee_id", String), Column("department", String), Column("school", String),
+        Column("designation", String), Column("appraisal_role", String), Column("is_active", Boolean),
+    )
+    decls = Table(
+        "declarations", meta,
+        Column("id", Integer, primary_key=True), Column("faculty_email", String),
+        Column("academic_year", String), Column("grand_total", Float), Column("status", String),
+        Column("part_d_status", String),
+    )
+    snaps = Table(
+        "appraisal_snapshots", meta,
+        Column("id", Integer, primary_key=True), Column("faculty_email", String),
+        Column("academic_year", String), Column("payload", String),
+    )
+    meta.create_all(engine)
+
+    with engine.begin() as conn:
+        conn.execute(fp.insert(), [
+            {"id": 1, "email": "a@dypiu.ac.in", "full_name": "Prof A", "employee_id": "1", "department": None, "school": "SoCSEA", "designation": "Assistant professor", "appraisal_role": "faculty", "is_active": True},
+            {"id": 2, "email": "b@dypiu.ac.in", "full_name": "Prof B", "employee_id": "2", "department": None, "school": "SoCSEA", "designation": "Professor, hod", "appraisal_role": "faculty", "is_active": True},
+        ])
+        conn.execute(decls.insert(), [
+            {"id": 1, "faculty_email": "a@dypiu.ac.in", "academic_year": "2025-2026", "grand_total": 365.0, "status": "Reviewed", "part_d_status": "pending"},
+            {"id": 2, "faculty_email": "b@dypiu.ac.in", "academic_year": "2025-2026", "grand_total": 375.0, "status": "Reviewed", "part_d_status": "pending"},
+        ])
+        snap_payload_a = json.dumps({
+            "totals": {"grandTotal": 365, "effectiveGrandMax": 550},
+            "form": {
+                "journals": [{"title": "Real Paper", "indexing": "Q1"}, {"title": "", "indexing": ""}],
+                "patents": [{"title": "NA"}, {"title": "Smart Sensor Patent"}],
+            },
+        })
+        snap_payload_b = json.dumps({"totals": {"grandTotal": 375, "effectiveGrandMax": 550}, "form": {}})
+        conn.execute(snaps.insert(), [
+            {"id": 1, "faculty_email": "a@dypiu.ac.in", "academic_year": "2025-2026", "payload": snap_payload_a},
+            {"id": 2, "faculty_email": "b@dypiu.ac.in", "academic_year": "2025-2026", "payload": snap_payload_b},
+        ])
+
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    try:
+        hr = HrAnalyticsRepository(db)
+        rep = hr.get_executive_report({"academic_year": "2025-2026"})
+        rows_by_em = {r["email"]: r for r in rep["teaching_scoreboard"]}
+        # Higher score MUST produce strictly higher final_pct (no 370->575 cliff!)
+        assert rows_by_em["a@dypiu.ac.in"]["self_max"] == 550.0
+        assert rows_by_em["b@dypiu.ac.in"]["self_max"] == 550.0
+        assert rows_by_em["b@dypiu.ac.in"]["final_pct"] > rows_by_em["a@dypiu.ac.in"]["final_pct"]
+        assert rows_by_em["a@dypiu.ac.in"]["department"] == "SoCSEA (School-level)"
+        assert rows_by_em["a@dypiu.ac.in"]["designation"] == "Assistant Professor"
+
+        # Custom Dashboard research_outputs falls back to appraisal_snapshots & filters out blank/NA rows!
+        cust = CustomAnalyticsRepository(db)
+        out = cust.execute_spec(
+            CustomChartSpec(dataset="research_outputs", chart_type="bar", group_by="category", metric="total_outputs"),
+            {"scope": "all", "allowed_schools": None},
+        )
+        pts = {p["label"]: p["value"] for p in out["series"]}
+        assert pts == {"Journals": 1.0, "Patents": 1.0}, f"Unexpected snapshot fallback pts: {pts}"
+    finally:
+        db.close()
+        engine.dispose()

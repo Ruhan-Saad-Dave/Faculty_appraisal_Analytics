@@ -1228,16 +1228,25 @@ class FacultyResearchAnalyticsRepository:
             self.db.rollback()
 
         from app.utils.entity_resolution import (
+            normalize_designation,
             normalize_funding_agency,
             normalize_journal_indexing,
             normalize_patent_status,
             normalize_project_status,
         )
+        all_years = sorted(
+            set(self._distinct("appraisal_config", "academic_year"))
+            | set(self._distinct("declarations", "academic_year"))
+            | set(self._distinct("appraisal_snapshots", "academic_year"))
+            | set(self._distinct("journal_publications", "academic_year"))
+            | set(self._distinct("faculty_profiles", "academic_year")),
+            reverse=True,
+        )
         options = {
-            "academic_years": self._distinct("faculty_profiles", "academic_year"),
+            "academic_years": all_years,
             "schools": self._distinct("faculty_profiles", "school"),
             "departments": self._distinct("faculty_profiles", "department"),
-            "designations": self._distinct("faculty_profiles", "designation"),
+            "designations": sorted({normalize_designation(v) for v in self._distinct("faculty_profiles", "designation") if v}),
             "indexing": sorted({normalize_journal_indexing(v) for v in self._distinct("journal_publications", "indexing") if v}),
             "patent_statuses": sorted({normalize_patent_status(v) for v in self._distinct("patents", "patent_status") if v}),
             "project_statuses": sorted({normalize_project_status(v) for v in self._distinct("research_projects", "project_status") if v}),

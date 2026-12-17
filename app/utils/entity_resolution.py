@@ -473,3 +473,75 @@ def build_fuzzy_entity_map(
             mapping[val] = val
 
     return mapping
+
+
+# ---------------------------------------------------------------------------
+# 8. Designation, Department Fallback & Safe Currency/Amount Parsing
+# ---------------------------------------------------------------------------
+
+def normalize_designation(value: object) -> str:
+    """
+    Collapse messy free-text designations (e.g. 'Assistant professor',
+    'Assistant Professor in SoCSEA', 'Sr. Assistant Professor', 'Professor, hod',
+    'Associate Professor, hod (Chemical Dept)', NULL) into clean academic ranks.
+    """
+    s = clean_text(value)
+    low = s.lower().strip(" .,:;-–—")
+    if not low or low in NULL_LIKE_TOKENS:
+        return "Not Specified"
+    if "vice chancellor" in low or low == "vc":
+        return "Vice Chancellor"
+    if "registrar" in low:
+        return "Registrar"
+    if "dean" in low:
+        return "Dean"
+    if "director" in low and "professor" not in low:
+        return "Director"
+    if "associate professor" in low or "assoc." in low or "assoc prof" in low:
+        return "Associate Professor"
+    if any(k in low for k in ("sr. assistant", "sr assistant", "senior assistant")):
+        return "Senior Assistant Professor"
+    if "assistant professor" in low or "asst." in low or "asst prof" in low:
+        return "Assistant Professor"
+    if "professor" in low or low == "prof":
+        return "Professor"
+    if "research fellow" in low or "postdoc" in low or "scientist" in low:
+        return "Research Fellow"
+    if "lecturer" in low or "instructor" in low or "trainer" in low:
+        return "Lecturer / Instructor"
+    return s
+
+
+def format_department_label(department: object, school: object) -> str:
+    """
+    In DYPIU's real data, ~77% of faculty belong directly to a School without a
+    sub-department (department IS NULL). Display '<School> (School-level)' instead
+    of dumping 177 faculty into a confusing '—' or 'Unassigned' bucket.
+    """
+    dept = clean_text(department)
+    if dept and dept.lower() not in NULL_LIKE_TOKENS and dept != "—":
+        return dept
+    sch = clean_text(school)
+    if sch and sch.lower() not in ("", "unassigned", "administration", "engineering", "non_engineering"):
+        return f"{sch} (School-level)"
+    return "Unassigned"
+
+
+def parse_safe_amount(value: object) -> float:
+    """Safely parse messy funding amounts ('₹1,50,000', '861669.90', '000', 'NA') to float."""
+    if value is None or isinstance(value, bool):
+        return 0.0
+    if isinstance(value, (int, float)):
+        return float(value) if value >= 0 else 0.0
+    s = clean_text(value).replace(",", "").replace("₹", "").replace("Rs.", "").replace("Rs", "").replace("INR", "").strip()
+    if not s or s.lower() in NULL_LIKE_TOKENS:
+        return 0.0
+    m = re.search(r"\d+(?:\.\d+)?", s)
+    if not m:
+        return 0.0
+    try:
+        val = float(m.group(0))
+        return val if val >= 0 else 0.0
+    except (ValueError, TypeError):
+        return 0.0
+

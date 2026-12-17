@@ -10,6 +10,12 @@ from sqlalchemy.orm import Session
 
 from app.models.schema_reflector import SchemaReflector
 from app.repositories.hr_analytics_repository import FINALIZED_STATUSES, HrAnalyticsRepository
+from app.utils.entity_resolution import (
+    format_department_label,
+    is_null_like,
+    normalize_designation,
+    parse_safe_amount,
+)
 from app.schemas.custom_analytics import (
     DATASET_CATALOG,
     CustomChartSpec,
@@ -581,48 +587,110 @@ class CustomAnalyticsRepository:
                 continue
             if f_dept and dept.lower() != f_dept:
                 continue
-            faculty_map[em] = {"school": sch or "Unassigned", "department": dept or "Unassigned", "designation": desig or "Faculty"}
+            faculty_map[em] = {
+                "school": sch or "Unassigned",
+                "department": format_department_label(dept, sch),
+                "designation": normalize_designation(desig),
+            }
 
-        # Collect records across the 6 PBAS research tables
+        # Collect records across the 6 PBAS research tables (including external_research_projects)
         table_specs = [
             ("Journals", "journal_count", ["journal_publications"]),
             ("Books", "book_count", ["book_publications"]),
             ("Patents", "patent_count", ["patents", "ipr_records"]),
-            ("Projects", "project_count", ["research_projects"]),
+            ("Projects", "project_count", ["research_projects", "external_research_projects"]),
             ("Conferences", "conference_count", ["conferences", "confrences"]),
             ("Awards", "award_count", ["awards"]),
         ]
 
         records: List[Dict[str, Any]] = []
         for cat_label, cat_metric, candidates in table_specs:
-            tbl = self.hr_repo._table(*candidates)
-            if not tbl:
-                continue
-            for row in self.hr_repo._rows(tbl):
-                em = str(row.get("faculty_email") or row.get("email") or "").strip().lower()
+            for cand in candidates:
+                tbl = self.hr_repo._table(cand)
+                if not tbl:
+                    continue
+                for row in self.hr_repo._rows(tbl):
+                    em = str(row.get("faculty_email") or row.get("email") or "").strip().lower()
+                    if em not in faculty_map:
+                        continue
+                    title = str(row.get("title") or row.get("book") or "").strip()
+                    if is_null_like(title):
+                        continue
+                    yr = str(row.get("academic_year") or row.get("year") or row.get("publication_year") or "").strip()
+                    if eff_year and spec.group_by != "academic_year":
+                        if yr and yr != eff_year:
+                            continue
+                    amount = 0.0
+                    if cat_metric == "project_count":
+                        for amt_col in ("sanctioned_amount", "funding_amount", "amount", "grant_amount"):
+                            if row.get(amt_col) is not None:
+                                amount = parse_safe_amount(row.get(amt_col))
+                                break
+                    fac = faculty_map[em]
+                    records.append({
+                        "email": em,
+                        "school": fac["school"],
+                        "department": fac["department"],
+                        "designation": fac["designation"],
+                        "category": cat_label,
+                        "cat_metric": cat_metric,
+                        "academic_year": yr or (eff_year or "Unspecified"),
+                        "funding_amount": amount,
+                    })
+
+        # Fallback: if relational Part-B research tables are empty (e.g. legacy production DB where
+        # all research entries live inside appraisal_snapshots.payload -> form), extract valid non-blank rows!
+        if not records:
+            t_snaps = self.hr_repo._table("appraisal_snapshots")
+            snap_section_map = (
+                ("journals", "Journals", "journal_count"),
+                ("books", "Books", "book_count"),
+                ("patents", "Patents", "patent_count"),
+                ("projects2", "Projects", "project_count"),
+                ("externalProjects", "Projects", "project_count"),
+                ("confs", "Conferences", "conference_count"),
+                ("awards", "Awards", "award_count"),
+            )
+            for sn in self.hr_repo._rows(t_snaps):
+                em = str(sn.get("faculty_email") or "").strip().lower()
                 if em not in faculty_map:
                     continue
-                yr = str(row.get("academic_year") or row.get("year") or row.get("publication_year") or "").strip()
-                if eff_year and spec.group_by != "academic_year":
-                    if yr and yr != eff_year:
-                        continue
-                amount = 0.0
-                if cat_metric == "project_count":
-                    for amt_col in ("sanctioned_amount", "funding_amount", "amount", "grant_amount"):
-                        if row.get(amt_col) is not None:
-                            amount = _safe_float(row.get(amt_col))
-                            break
+                yr = str(sn.get("academic_year") or "").strip()
+                if eff_year and spec.group_by != "academic_year" and yr and yr != eff_year:
+                    continue
+                raw_payload = sn.get("payload")
+                if isinstance(raw_payload, str):
+                    try:
+                        payload = json.loads(raw_payload)
+                    except Exception:
+                        payload = {}
+                elif isinstance(raw_payload, dict):
+                    payload = raw_payload
+                else:
+                    payload = {}
+                form = payload.get("form") if isinstance(payload.get("form"), dict) else {}
                 fac = faculty_map[em]
-                records.append({
-                    "email": em,
-                    "school": fac["school"],
-                    "department": fac["department"],
-                    "designation": fac["designation"],
-                    "category": cat_label,
-                    "cat_metric": cat_metric,
-                    "academic_year": yr or (eff_year or "Unspecified"),
-                    "funding_amount": amount,
-                })
+                for sec_key, cat_label, cat_metric in snap_section_map:
+                    arr = form.get(sec_key)
+                    if not isinstance(arr, list):
+                        continue
+                    for item in arr:
+                        if not isinstance(item, dict):
+                            continue
+                        title = str(item.get("title") or item.get("book") or "").strip()
+                        if is_null_like(title):
+                            continue
+                        amount = parse_safe_amount(item.get("amount")) if cat_metric == "project_count" else 0.0
+                        records.append({
+                            "email": em,
+                            "school": fac["school"],
+                            "department": fac["department"],
+                            "designation": fac["designation"],
+                            "category": cat_label,
+                            "cat_metric": cat_metric,
+                            "academic_year": yr or (eff_year or "Unspecified"),
+                            "funding_amount": amount,
+                        })
 
         buckets: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         for rec in records:
