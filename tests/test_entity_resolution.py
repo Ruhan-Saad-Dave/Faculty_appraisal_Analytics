@@ -316,3 +316,55 @@ def test_designation_department_amount_and_effective_grand_max():
     finally:
         db.close()
         engine.dispose()
+
+
+def test_faculty_research_category_records_normalizes_for_frontend_charts():
+    """Verify /api/v1/analytics/research/publications returns canonical indexing so frontend DonutChart collapses Scopus/scopus/SCOPUS/Q1."""
+    from collections import Counter
+    from app.repositories.faculty_research_analytics_repository import FacultyResearchAnalyticsRepository
+
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    meta = MetaData()
+    fp = Table(
+        "faculty_profiles", meta,
+        Column("id", Integer, primary_key=True), Column("email", String), Column("full_name", String),
+        Column("employee_id", String), Column("department", String), Column("school", String),
+        Column("designation", String), Column("is_active", Boolean),
+    )
+    jp = Table(
+        "journal_publications", meta,
+        Column("id", Integer, primary_key=True), Column("faculty_email", String), Column("title", String),
+        Column("journal", String), Column("issn", String), Column("indexing", String),
+        Column("academic_year", String), Column("score", Float), Column("vc_score", Float),
+    )
+    meta.create_all(engine)
+
+    with engine.begin() as conn:
+        conn.execute(fp.insert(), [{
+            "id": 1, "email": "dr.pub@dypiu.ac.in", "full_name": "Dr. Pub", "employee_id": "E9",
+            "department": "CS", "school": "SoCSEA", "designation": "Assistant professor", "is_active": True,
+        }])
+        conn.execute(jp.insert(), [
+            {"id": 1, "faculty_email": "dr.pub@dypiu.ac.in", "title": "T1", "journal": "J1", "issn": "1", "indexing": "Scopus", "academic_year": "2025-2026", "score": 10, "vc_score": 10},
+            {"id": 2, "faculty_email": "dr.pub@dypiu.ac.in", "title": "T2", "journal": "J2", "issn": "2", "indexing": "scopus", "academic_year": "2025-2026", "score": 10, "vc_score": 10},
+            {"id": 3, "faculty_email": "dr.pub@dypiu.ac.in", "title": "T3", "journal": "J3", "issn": "3", "indexing": "SCOPUS", "academic_year": "2025-2026", "score": 10, "vc_score": 10},
+            {"id": 4, "faculty_email": "dr.pub@dypiu.ac.in", "title": "T4", "journal": "J4", "issn": "4", "indexing": "Scopus Indexed", "academic_year": "2025-2026", "score": 10, "vc_score": 10},
+            {"id": 5, "faculty_email": "dr.pub@dypiu.ac.in", "title": "T5", "journal": "J5", "issn": "5", "indexing": "quarter 1", "academic_year": "2025-2026", "score": 12, "vc_score": 12},
+            {"id": 6, "faculty_email": "dr.pub@dypiu.ac.in", "title": "T6", "journal": "J6", "issn": "6", "indexing": "UGC Care", "academic_year": "2025-2026", "score": 8, "vc_score": 8},
+            {"id": 7, "faculty_email": "dr.pub@dypiu.ac.in", "title": "T7", "journal": "J7", "issn": "7", "indexing": "UGC care", "academic_year": "2025-2026", "score": 8, "vc_score": 8},
+            {"id": 8, "faculty_email": "dr.pub@dypiu.ac.in", "title": "T8", "journal": "J8", "issn": "8", "indexing": "NA", "academic_year": "2025-2026", "score": 0, "vc_score": 0},
+        ])
+
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    try:
+        repo = FacultyResearchAnalyticsRepository(db)
+        res = repo.category_records("journal_publications", {}, page=1, page_size=50)
+        ctr = Counter(item["indexing"] for item in res["items"])
+        assert ctr == {"SCOPUS": 4, "Q1": 1, "UGC-CARE": 2, "Unindexed / Missing": 1}, f"Got {ctr}"
+        # Canonical filtering on category_records works for dirty inputs too!
+        res_scopus = repo.category_records("journal_publications", {"indexing": "scopus"}, page=1, page_size=50)
+        assert res_scopus["total"] == 4
+    finally:
+        db.close()
+        engine.dispose()

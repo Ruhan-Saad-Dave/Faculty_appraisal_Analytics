@@ -843,7 +843,15 @@ class FacultyResearchAnalyticsRepository:
         """Paginated records for specific research category with duplicate-aware grouping and pre-pagination summary calculation."""
         try:
             tbl_cols = self._get_table_columns(table)
-            where, params = self._where(filters, alias="fp", activity_alias="t")
+            # Apply canonical filtering for dirty free-text columns (indexing, status, agency, designation)
+            # in Python after Entity Resolution so selecting 'Q1' or 'SCOPUS' matches all raw variants.
+            sql_filters = dict(filters)
+            req_indexing = clean_filter(sql_filters.pop("indexing", None))
+            req_status = clean_filter(sql_filters.pop("status", None))
+            req_agency = clean_filter(sql_filters.pop("agency", None))
+            req_designation = clean_filter(sql_filters.pop("designation", None))
+
+            where, params = self._where(sql_filters, alias="fp", activity_alias="t")
 
             valid_clause = valid_condition_for_table("t", table)
 
@@ -872,6 +880,98 @@ class FacultyResearchAnalyticsRepository:
                 WHERE fp.is_active = TRUE AND {valid_clause} {where} {search_clause}
             """)
             raw_rows = [dict(r) for r in self.db.execute(sql_all, params).mappings()]
+
+            # Canonical Entity Resolution on returned rows so EVERY frontend chart & table
+            # collapses dirty free-text variants ('Scopus'/'scopus'/'SCOPUS', 'q1'/'Q1'/'quarter 1',
+            # 'springer'/'Springer Nature', 'DYPIU Seed Money', 'FER Genrated', 'FDP Organised', etc.)
+            from app.utils.entity_resolution import (
+                build_fuzzy_entity_map,
+                normalize_conference_type,
+                normalize_designation,
+                normalize_event_level,
+                normalize_funding_agency,
+                normalize_journal_indexing,
+                normalize_patent_scope,
+                normalize_patent_status,
+                normalize_project_role,
+                normalize_project_status,
+                normalize_publisher,
+            )
+
+            for row in raw_rows:
+                if "designation" in row:
+                    row["raw_designation"] = row.get("designation")
+                    row["designation"] = normalize_designation(row.get("designation"))
+                if table in ("journal_publications", "journals") and "indexing" in row:
+                    row["raw_indexing"] = row.get("indexing")
+                    row["indexing"] = normalize_journal_indexing(row.get("indexing"))
+                elif table in ("book_publications", "books") and "publisher" in row:
+                    row["raw_publisher"] = row.get("publisher")
+                    row["publisher"] = normalize_publisher(row.get("publisher"))
+                elif table in ("patents", "ipr_records", "ipr"):
+                    if "patent_status" in row:
+                        row["raw_patent_status"] = row.get("patent_status")
+                        row["patent_status"] = normalize_patent_status(row.get("patent_status"))
+                    if "ipr_status" in row:
+                        row["raw_ipr_status"] = row.get("ipr_status")
+                        row["ipr_status"] = normalize_patent_status(row.get("ipr_status"))
+                    if "scope" in row:
+                        row["raw_scope"] = row.get("scope")
+                        row["scope"] = normalize_patent_scope(row.get("scope"), fallback_type=row.get("type"))
+                elif table in ("research_projects", "projects", "external_research_projects", "research_proposals"):
+                    if "agency" in row:
+                        row["raw_agency"] = row.get("agency")
+                        row["agency"] = normalize_funding_agency(row.get("agency"))
+                    if "project_status" in row:
+                        row["raw_project_status"] = row.get("project_status")
+                        row["project_status"] = normalize_project_status(row.get("project_status"))
+                    if "role" in row:
+                        row["raw_role"] = row.get("role")
+                        row["role"] = normalize_project_role(row.get("role"))
+                elif table in ("conferences", "confrences"):
+                    if "type" in row:
+                        row["raw_type"] = row.get("type")
+                        row["type"] = normalize_conference_type(row.get("type"))
+                    if "level" in row:
+                        row["raw_level"] = row.get("level")
+                        row["level"] = normalize_event_level(row.get("level"))
+                elif table in ("awards",):
+                    if "level" in row:
+                        row["raw_level"] = row.get("level")
+                        row["level"] = normalize_event_level(row.get("level"))
+                    if "agency" in row:
+                        row["raw_agency"] = row.get("agency")
+                        row["agency"] = normalize_funding_agency(row.get("agency"))
+
+            # Apply fuzzy residual entity clustering for publishers & agencies
+            if table in ("book_publications", "books") and raw_rows:
+                pub_map = build_fuzzy_entity_map(r.get("publisher") for r in raw_rows if r.get("publisher"))
+                for r in raw_rows:
+                    if r.get("publisher") in pub_map:
+                        r["publisher"] = pub_map[r["publisher"]]
+            elif table in ("research_projects", "projects", "external_research_projects", "research_proposals", "awards") and raw_rows:
+                ag_map = build_fuzzy_entity_map(r.get("agency") for r in raw_rows if r.get("agency"))
+                for r in raw_rows:
+                    if r.get("agency") in ag_map:
+                        r["agency"] = ag_map[r["agency"]]
+
+            # Apply canonicalized filters in Python
+            if req_designation:
+                target_d = normalize_designation(req_designation).lower()
+                raw_rows = [r for r in raw_rows if str(r.get("designation") or "").lower() == target_d]
+            if req_indexing and table in ("journal_publications", "journals"):
+                target_i = normalize_journal_indexing(req_indexing).lower()
+                raw_rows = [r for r in raw_rows if str(r.get("indexing") or "").lower() == target_i]
+            if req_status:
+                if table in ("patents", "ipr_records", "ipr"):
+                    target_s = normalize_patent_status(req_status).lower()
+                    raw_rows = [r for r in raw_rows if str(r.get("patent_status") or r.get("ipr_status") or "").lower() == target_s]
+                elif table in ("research_projects", "projects", "external_research_projects"):
+                    target_s = normalize_project_status(req_status).lower()
+                    raw_rows = [r for r in raw_rows if str(r.get("project_status") or "").lower() == target_s]
+            if req_agency and table in ("research_projects", "projects", "external_research_projects", "research_proposals", "awards"):
+                target_a = normalize_funding_agency(req_agency).lower()
+                raw_rows = [r for r in raw_rows if str(r.get("agency") or "").lower() == target_a]
 
             # Determine key function & category name
             if table in ("journal_publications", "journals"):
@@ -1310,32 +1410,42 @@ class FacultyResearchAnalyticsRepository:
         ]
 
     def _funding_summary(self, filters: dict[str, Any]) -> list[dict[str, Any]]:
+        from app.utils.entity_resolution import build_fuzzy_entity_map, normalize_funding_agency
+
         where_t, params = self._where(filters, alias="fp", activity_alias="t")
         sql = text(f"""
-            SELECT COALESCE(NULLIF(TRIM(t.agency), ''), 'Other/Internal') AS agency,
-                   COALESCE(SUM(t.amount), 0) AS total_amount,
-                   COUNT(t.id) AS project_count
+            SELECT COALESCE(NULLIF(TRIM(t.agency), ''), 'Unspecified') AS agency,
+                   COALESCE(t.amount, 0) AS amount
             FROM (SELECT id, faculty_email, title, amount, agency, NULL AS academic_year FROM research_projects UNION ALL SELECT id, faculty_email, title, amount, agency, NULL AS academic_year FROM external_research_projects) t
             JOIN faculty_profiles fp ON LOWER(TRIM(fp.email)) = LOWER(TRIM(t.faculty_email))
             WHERE fp.is_active = TRUE AND {valid_condition_for_table("t", "research_projects")} {where_t}
-            GROUP BY COALESCE(NULLIF(TRIM(t.agency), ''), 'Other/Internal')
-            ORDER BY total_amount DESC
-            LIMIT 10
         """)
-        return [dict(row) for row in self.db.execute(sql, params).mappings()]
+        rows = [dict(r) for r in self.db.execute(sql, params).mappings()]
+        norm_agencies = [normalize_funding_agency(r.get("agency")) for r in rows]
+        fuzzy_map = build_fuzzy_entity_map(norm_agencies)
+        agg: dict[str, dict[str, Any]] = {}
+        for r, na in zip(rows, norm_agencies):
+            ag = fuzzy_map.get(na, na)
+            entry = agg.setdefault(ag, {"agency": ag, "total_amount": 0.0, "project_count": 0})
+            entry["total_amount"] += float(r.get("amount") or 0.0)
+            entry["project_count"] += 1
+        return sorted(agg.values(), key=lambda x: x["total_amount"], reverse=True)[:10]
 
     def _patent_summary(self, filters: dict[str, Any]) -> list[dict[str, Any]]:
+        from app.utils.entity_resolution import normalize_patent_status
+
         where_t, params = self._where(filters, alias="fp", activity_alias="t")
         sql = text(f"""
-            SELECT COALESCE(NULLIF(TRIM(t.patent_status), ''), 'Filed') AS status,
-                   COUNT(t.id) AS count
+            SELECT COALESCE(NULLIF(TRIM(t.patent_status), ''), 'Filed') AS status
             FROM patents t
             JOIN faculty_profiles fp ON LOWER(TRIM(fp.email)) = LOWER(TRIM(t.faculty_email))
             WHERE fp.is_active = TRUE AND {valid_condition_for_table("t", "patents")} {where_t}
-            GROUP BY COALESCE(NULLIF(TRIM(t.patent_status), ''), 'Filed')
-            ORDER BY count DESC
         """)
-        return [dict(row) for row in self.db.execute(sql, params).mappings()]
+        counts: dict[str, int] = {}
+        for row in self.db.execute(sql, params).mappings():
+            st = normalize_patent_status(row.get("status"))
+            counts[st] = counts.get(st, 0) + 1
+        return [{"status": st, "count": cnt} for st, cnt in sorted(counts.items(), key=lambda x: x[1], reverse=True)]
 
     def _attention_alerts(self, filters: dict[str, Any], dept_data: list[dict], overview: dict) -> list[dict[str, Any]]:
         alerts = []

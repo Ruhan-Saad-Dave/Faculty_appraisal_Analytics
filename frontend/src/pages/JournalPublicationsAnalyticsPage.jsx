@@ -21,7 +21,9 @@ function isValidPublication(record) {
 }
 
 function isIndexed(record) {
-  return isPresent(record.indexing) && !['not specified', 'na', 'n/a', 'none'].includes(String(record.indexing).trim().toLowerCase())
+  return isPresent(record.indexing) && ![
+    'not specified', 'na', 'n/a', 'none', 'unindexed', 'unindexed / missing', 'under process',
+  ].includes(String(record.indexing).trim().toLowerCase())
 }
 
 function formatNumber(value) {
