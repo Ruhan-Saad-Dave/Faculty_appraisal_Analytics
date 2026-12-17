@@ -6,10 +6,12 @@ export function departmentLabel(recordOrDepartment, fallbackSchool = '') {
     ? recordOrDepartment?.school
     : fallbackSchool
 
-  const cleanDepartment = String(department || '').trim()
+  const cleanDepartment = String(department || '')
+    .trim()
+    .replace(/\s*\(No department mapped\)/gi, ' (School-level)')
   const cleanSchool = String(school || '').trim()
 
   if (cleanDepartment) return cleanDepartment
-  if (cleanSchool) return `${cleanSchool} (No department mapped)`
-  return 'No department mapped'
+  if (cleanSchool) return `${cleanSchool} (School-level)`
+  return 'Unassigned'
 }

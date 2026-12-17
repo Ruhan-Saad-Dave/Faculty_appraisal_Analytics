@@ -2406,6 +2406,120 @@ select:focus-visible {
   align-content: center;
   padding: 10px 4px 4px;
 }
+
+/* ── Modern Executive Ranked Distribution List (replaces clipped bubble tower) ── */
+.ranked-dist-total {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-3);
+  background: rgba(148, 163, 184, 0.10);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 999px;
+  padding: 2px 9px;
+  white-space: nowrap;
+}
+.ranked-dist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+.ranked-dist-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.36);
+  border: 1px solid rgba(148, 163, 184, 0.08);
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.ranked-dist-row:hover {
+  background: rgba(30, 41, 59, 0.58);
+  border-color: rgba(129, 140, 248, 0.25);
+}
+.ranked-dist-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ranked-dist-rank {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10.5px;
+  font-weight: 800;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.ranked-dist-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-1);
+}
+.ranked-dist-values {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.ranked-dist-values strong {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--text-1);
+}
+.ranked-dist-pct {
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 600;
+  color: var(--text-3);
+  min-width: 38px;
+  text-align: right;
+}
+.ranked-dist-track {
+  height: 6px;
+  width: 100%;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.12);
+  overflow: hidden;
+}
+.ranked-dist-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 320ms ease;
+}
+.ranked-dist-toggle {
+  margin-top: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px dashed rgba(148, 163, 184, 0.25);
+  background: transparent;
+  color: #a5b4fc;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.ranked-dist-toggle:hover {
+  background: rgba(99, 102, 241, 0.10);
+  border-color: rgba(129, 140, 248, 0.45);
+}
+.executive-chart-row.two-col {
+  align-items: start;
+}
 .bubble-panel {
   display: grid;
   grid-template-columns: minmax(260px, 1.1fr) minmax(220px, 0.9fr);
