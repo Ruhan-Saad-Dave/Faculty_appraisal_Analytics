@@ -3,7 +3,7 @@ import FilterBar from '../components/research-analytics/FilterBar'
 import InsightPanel from '../components/research-analytics/InsightPanel'
 import MetricCardGrid from '../components/research-analytics/MetricCardGrid'
 import PageHeader from '../components/research-analytics/PageHeader'
-import Sidebar from '../components/research-analytics/Sidebar'
+import Sidebar, { findAnalyticsNavMeta } from '../components/research-analytics/Sidebar'
 import AreaTrendChart from '../components/research-analytics/charts/AreaTrendChart'
 import ComparisonTiles from '../components/research-analytics/charts/ComparisonTiles'
 import DonutChart from '../components/research-analytics/charts/DonutChart'
@@ -80,6 +80,25 @@ function AlertPanel({ alerts }) {
   )
 }
 
+function FeatureGuideStrip({ pageId }) {
+  const meta = findAnalyticsNavMeta(pageId)
+  if (!meta?.desc) return null
+  return (
+    <div className="analytics-feature-guide" role="note" aria-label="Feature overview">
+      <span
+        className="analytics-feature-guide-icon"
+        aria-hidden="true"
+        style={{ background: `${meta.accent}22`, color: meta.accent, borderColor: `${meta.accent}44` }}
+      >
+        i
+      </span>
+      <div className="analytics-feature-guide-text">
+        <strong>{meta.group} / {meta.label}:</strong> {meta.desc}
+      </div>
+    </div>
+  )
+}
+
 /* ── Main component ───────────────────────────────────── */
 export default function ResearchAnalyticsDashboard({ user, onLogout } = {}) {
   const { data, filters, updateFilters, loading, error, demoMode, refresh, exportCsv, exportXlsx } = useResearchAnalytics()
@@ -126,7 +145,10 @@ export default function ResearchAnalyticsDashboard({ user, onLogout } = {}) {
     return (
       <div className="analytics-shell">
         {sidebar}
-        {subPages[activePage]}
+        <div className="analytics-page-col">
+          <FeatureGuideStrip pageId={activePage} />
+          {subPages[activePage]}
+        </div>
       </div>
     )
   }
@@ -260,7 +282,9 @@ export default function ResearchAnalyticsDashboard({ user, onLogout } = {}) {
     <div className="analytics-shell">
       {sidebar}
 
-      <main className="research-page">
+      <div className="analytics-page-col">
+        <FeatureGuideStrip pageId={activePage} />
+        <main className="research-page">
         <PageHeader
           title="Executive Research Overview"
           description="Institutional research performance, participation, innovation and funding at a glance."
@@ -366,7 +390,8 @@ export default function ResearchAnalyticsDashboard({ user, onLogout } = {}) {
             <AlertPanel alerts={alerts} />
           </>
         )}
-      </main>
+        </main>
+      </div>
     </div>
   )
 }

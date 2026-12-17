@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { createPortal } from 'react-dom'
 
 const Icon = ({ d, size = 15 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
@@ -30,51 +31,199 @@ const ICONS = {
   'data-quality':          <Icon d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />,
 }
 
-const navGroups = [
+export const ANALYTICS_NAV_GROUPS = [
   {
     title: 'HR & Executive Reports',
+    accent: '#818cf8',
     items: [
-      { id: 'hr-executive',     label: 'HR Executive Report' },
-      { id: 'custom-dashboard', label: 'Custom Dashboard' },
-      { id: 'hr-dynamic-forms', label: 'Dynamic Form Analytics' },
-      { id: 'hr-non-teaching',  label: 'Non-Teaching Staff' },
-      { id: 'hr-bottlenecks',   label: 'Bottlenecks & Pending' },
+      {
+        id: 'hr-executive',
+        label: 'HR Executive Report',
+        desc: 'University-wide appraisal scoreboard combining Built-in & Dynamic Forms, multi-tier reviewer marks, YoY trends, and Excel/CSV exports.',
+      },
+      {
+        id: 'custom-dashboard',
+        label: 'Custom Dashboard',
+        desc: 'PowerBI-style Chart Studio to build, customize, AI-prompt, and pin interactive graphs across all appraisal datasets.',
+      },
+      {
+        id: 'hr-dynamic-forms',
+        label: 'Dynamic Form Analytics',
+        desc: 'Section-by-section scores, completion rates, proof counts, and faculty score matrices for custom Form Builder appraisals.',
+      },
+      {
+        id: 'hr-non-teaching',
+        label: 'Non-Teaching Staff',
+        desc: 'Dedicated scoreboard tracking Reporting Officer, Registrar, and VC scores for non-teaching administrative staff.',
+      },
+      {
+        id: 'hr-bottlenecks',
+        label: 'Bottlenecks & Pending',
+        desc: 'Pinpoints overdue reviewer queues, days-pending SLA delays, and faculty who have not yet submitted their appraisal.',
+      },
     ],
   },
   {
     title: 'Research Analytics',
+    accent: '#22d3ee',
     items: [
-      { id: 'overview',     label: 'Overview' },
-      { id: 'publications', label: 'Publications' },
-      { id: 'books',        label: 'Books' },
-      { id: 'patents',      label: 'Patents & IPR' },
-      { id: 'projects',     label: 'Projects & Funding' },
-      { id: 'guidance',     label: 'Research Guidance' },
-      { id: 'conferences',  label: 'Conferences & Awards' },
-      { id: 'pipeline',     label: 'Innovation Pipeline' },
+      {
+        id: 'overview',
+        label: 'Overview',
+        desc: 'Consolidated research KPIs across papers, books, patents, funded projects, scholars guided, and priority follow-up alerts.',
+      },
+      {
+        id: 'publications',
+        label: 'Publications',
+        desc: 'Journal publication volume, normalized Q1–Q4 / SCI / Scopus / UGC-CARE quality breakdown, and department comparisons.',
+      },
+      {
+        id: 'books',
+        label: 'Books',
+        desc: 'Books and book chapters grouped by normalized academic publisher, ISBN completeness, and first-author vs co-author mix.',
+      },
+      {
+        id: 'patents',
+        label: 'Patents & IPR',
+        desc: 'Filed, published, and granted patents & IPR records split by domestic vs international scope and grant conversion rates.',
+      },
+      {
+        id: 'projects',
+        label: 'Projects & Funding',
+        desc: 'Sanctioned grants, research proposals, and deduplicated funding totals grouped by normalized funding agencies.',
+      },
+      {
+        id: 'guidance',
+        label: 'Research Guidance',
+        desc: 'Ph.D. and PG research supervision load, active scholars, and thesis guidance distribution across faculty.',
+      },
+      {
+        id: 'conferences',
+        label: 'Conferences & Awards',
+        desc: 'Paper presentations, FDPs, workshops, invited talks, and institutional awards categorized by level and activity type.',
+      },
+      {
+        id: 'pipeline',
+        label: 'Innovation Pipeline',
+        desc: 'Tracks how faculty research converts from publications into patents, IPR filings, and externally funded projects.',
+      },
     ],
   },
   {
     title: 'Performance',
+    accent: '#34d399',
     items: [
-      { id: 'faculty-performance',     label: 'Faculty Performance' },
-      { id: 'department-performance',  label: 'Department Performance' },
-      { id: 'school-performance',      label: 'School Performance' },
-      { id: 'teaching-balance',        label: 'Teaching vs Research' },
+      {
+        id: 'faculty-performance',
+        label: 'Faculty Performance',
+        desc: 'Individual faculty rankings, multi-dimensional research output profiles, and year-over-year productivity trajectories.',
+      },
+      {
+        id: 'department-performance',
+        label: 'Department Performance',
+        desc: 'Department-level research participation, funding concentration, and per-faculty publication benchmarks.',
+      },
+      {
+        id: 'school-performance',
+        label: 'School Performance',
+        desc: 'Cross-school comparison of total research output, sanctioned funding, active researcher share, and growth.',
+      },
+      {
+        id: 'teaching-balance',
+        label: 'Teaching vs Research',
+        desc: 'Four-quadrant scatter analysis comparing teaching workload/feedback scores against research output scores.',
+      },
     ],
   },
   {
     title: 'Administration',
+    accent: '#fbbf24',
     items: [
-      { id: 'completion',   label: 'Appraisal Completion' },
-      { id: 'data-quality', label: 'Data Quality' },
+      {
+        id: 'completion',
+        label: 'Appraisal Completion',
+        desc: 'End-to-end appraisal funnel tracking draft, submitted, under-review, and VC-finalized completion percentages.',
+      },
+      {
+        id: 'data-quality',
+        label: 'Data Quality',
+        desc: 'Audits missing ISSNs/ISBNs, unindexed entries, duplicate titles, and incomplete metadata to keep NAAC/NIRF data clean.',
+      },
     ],
   },
 ]
 
+export function findAnalyticsNavMeta(pageId) {
+  for (const group of ANALYTICS_NAV_GROUPS) {
+    for (const item of group.items) {
+      if (item.id === pageId) {
+        return {
+          group: group.title,
+          accent: group.accent,
+          label: item.label,
+          desc: item.desc,
+        }
+      }
+    }
+  }
+  return null
+}
+
+function SidebarHoverTooltip({ tip }) {
+  if (!tip || typeof document === 'undefined') return null
+  const clampedTop = Math.max(18, Math.min(window.innerHeight - 96, tip.top))
+  return createPortal(
+    <div
+      role="tooltip"
+      style={{
+        position: 'fixed',
+        left: tip.left,
+        top: clampedTop,
+        transform: 'translateY(-50%)',
+        zIndex: 1600,
+        maxWidth: 275,
+        padding: '10px 13px',
+        borderRadius: 11,
+        background: '#0f172a',
+        border: `1px solid ${tip.accent ? `${tip.accent}66` : 'rgba(129,140,248,0.4)'}`,
+        boxShadow: '0 16px 40px rgba(0,0,0,0.55)',
+        pointerEvents: 'none',
+      }}
+    >
+      <div style={{
+        fontSize: 9.5, fontWeight: 700, letterSpacing: 0.7, textTransform: 'uppercase',
+        color: tip.accent || '#818cf8', marginBottom: 3,
+      }}>
+        {tip.group}
+      </div>
+      <div style={{ fontSize: 12.5, fontWeight: 700, color: '#f8fafc', marginBottom: 4 }}>
+        {tip.label}
+      </div>
+      <div style={{ fontSize: 11.5, lineHeight: 1.45, color: '#cbd5e1' }}>
+        {tip.desc}
+      </div>
+    </div>,
+    document.body
+  )
+}
+
 export default function Sidebar({ activePage, onPageSelect, mobileOpen, onMobileClose, user, onLogout }) {
   const [collapsed, setCollapsed] = useState({})
+  const [hoverTip, setHoverTip] = useState(null)
   const toggle = (t) => setCollapsed((p) => ({ ...p, [t]: !p[t] }))
+
+  const showTip = (e, group, item) => {
+    if (!item?.desc) return
+    const rect = e.currentTarget.getBoundingClientRect()
+    setHoverTip({
+      left: rect.right + 10,
+      top: rect.top + rect.height / 2,
+      group: group.title,
+      accent: group.accent,
+      label: item.label,
+      desc: item.desc,
+    })
+  }
 
   return (
     <>
@@ -102,8 +251,8 @@ export default function Sidebar({ activePage, onPageSelect, mobileOpen, onMobile
         </div>
 
         {/* ── Nav ── */}
-        <nav className="sidebar-nav" aria-label="Dashboard navigation">
-          {navGroups.map((group) => {
+        <nav className="sidebar-nav" aria-label="Dashboard navigation" onScroll={() => setHoverTip(null)}>
+          {ANALYTICS_NAV_GROUPS.map((group) => {
             const isCollapsed = collapsed[group.title]
             return (
               <div key={group.title} className="nav-group">
@@ -131,7 +280,11 @@ export default function Sidebar({ activePage, onPageSelect, mobileOpen, onMobile
                           <button
                             type="button"
                             className={`nav-item${active ? ' active' : ''}`}
-                            onClick={() => { onPageSelect(item.id); onMobileClose() }}
+                            onClick={() => { setHoverTip(null); onPageSelect(item.id); onMobileClose() }}
+                            onMouseEnter={(e) => showTip(e, group, item)}
+                            onMouseLeave={() => setHoverTip(null)}
+                            onFocus={(e) => showTip(e, group, item)}
+                            onBlur={() => setHoverTip(null)}
                             aria-current={active ? 'page' : undefined}
                           >
                             <span className="nav-icon">{ICONS[item.id]}</span>
@@ -194,6 +347,8 @@ export default function Sidebar({ activePage, onPageSelect, mobileOpen, onMobile
           </div>
         </div>
       </aside>
+
+      <SidebarHoverTooltip tip={hoverTip} />
 
       {mobileOpen && (
         <div className="sidebar-backdrop" onClick={onMobileClose} aria-hidden="true" />

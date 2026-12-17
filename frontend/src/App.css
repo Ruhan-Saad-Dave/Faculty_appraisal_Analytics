@@ -312,6 +312,48 @@ ul, ol { list-style: none; }
 /* ============================================================
    MAIN PAGE
    ============================================================ */
+.analytics-page-col {
+  flex: 1;
+  min-width: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.analytics-page-col > .research-page {
+  height: auto;
+  flex: 1;
+  min-height: 0;
+}
+.analytics-feature-guide {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 24px;
+  background: rgba(15, 23, 42, 0.9);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+.analytics-feature-guide-icon {
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+.analytics-feature-guide-text strong {
+  color: var(--text-1);
+  font-weight: 700;
+}
+
 .research-page {
   flex: 1;
   height: 100vh;
@@ -1762,6 +1804,7 @@ ul, ol { list-style: none; }
   .mobile-close { display: grid; }
   .mobile-toggle { display: inline-flex; }
 
+  .analytics-feature-guide { padding: 8px 14px; font-size: 11.5px; }
   .research-page { padding: 16px 16px 36px; }
 
   .page-header {
