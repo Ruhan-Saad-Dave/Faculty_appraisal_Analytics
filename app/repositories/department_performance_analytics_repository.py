@@ -16,6 +16,7 @@ from app.core.constants import (
     YEAR_COLUMNS,
 )
 from app.models.schema_reflector import SchemaReflector
+from app.utils.entity_resolution import normalize_funding_agency, normalize_patent_status
 
 
 def parse_numeric_year(val: Any) -> Optional[int]:
@@ -296,19 +297,19 @@ class DepartmentPerformanceAnalyticsRepository:
                 if cat in ("research_projects", "external_projects"):
                     amt = r.get("amount", 0.0)
                     d["funding"] += amt
-                    ag = str(r.get("agency") or "Unspecified").strip()
+                    ag = normalize_funding_agency(r.get("agency"))
                     if ag:
                         d["funding_agency_map"].setdefault(ag, {"amount": 0.0, "count": 0})
                         d["funding_agency_map"][ag]["amount"] += amt
                         d["funding_agency_map"][ag]["count"] += 1
 
                 if cat == "patents":
-                    st = str(r.get("status") or "").lower()
-                    if "grant" in st:
+                    st = normalize_patent_status(r.get("status"))
+                    if st == "Granted":
                         d["patent_status"]["granted"] += 1
-                    elif "file" in st:
+                    elif st == "Filed":
                         d["patent_status"]["filed"] += 1
-                    elif "pend" in st:
+                    elif st in ("Pending", "Published"):
                         d["patent_status"]["pending"] += 1
                     else:
                         d["patent_status"]["other"] += 1

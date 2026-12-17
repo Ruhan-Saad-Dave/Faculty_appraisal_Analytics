@@ -261,13 +261,18 @@ class ResearchAnalyticsRepository:
         except Exception:
             indexing_cats = []
 
+        from app.utils.entity_resolution import normalize_funding_agency, normalize_project_status
+
+        raw_statuses = self._distinct_values(project, SchemaReflector.first_existing(project_columns, STATUS_COLUMNS))
+        raw_agencies = self._distinct_values(project, SchemaReflector.first_existing(project_columns, AGENCY_COLUMNS))
+
         return {
             "schools": self._distinct_values(faculty_table, school_col),
             "departments": self._distinct_values(faculty_table, dept_col),
             "years": years,
             "indexing_categories": indexing_cats,
-            "project_statuses": self._distinct_values(project, SchemaReflector.first_existing(project_columns, STATUS_COLUMNS)),
-            "funding_agencies": self._distinct_values(project, SchemaReflector.first_existing(project_columns, AGENCY_COLUMNS)),
+            "project_statuses": sorted({normalize_project_status(v) for v in raw_statuses if v}),
+            "funding_agencies": sorted({normalize_funding_agency(v) for v in raw_agencies if v}),
         }
 
     def _faculty_base_rows(self, table: Table, faculty_pk: Any, filters: Dict[str, Any]) -> List[Dict[str, Any]]:

@@ -16,6 +16,7 @@ from app.core.constants import (
 )
 from app.models.schema_reflector import SchemaReflector
 from app.utils.deduplication import get_journal_dedupe_key, group_records_by_key
+from app.utils.entity_resolution import is_indexed_journal, normalize_journal_indexing
 
 
 def parse_numeric_year(year_val: Any) -> Optional[int]:
@@ -136,9 +137,13 @@ class JournalsAnalyticsRepository:
             target_email = str(filters["faculty_email"]).lower().strip()
             clauses.append(func.lower(func.trim(f_email_col)) == target_email)
 
-        if filters.get("indexing") and j_indexing in journal_table.c:
-            target_ind = str(filters["indexing"]).lower().strip()
-            clauses.append(func.lower(func.trim(journal_table.c[j_indexing])) == target_ind)
+        # Canonical indexing filter is applied in Python below so selecting 'Q1' or 'SCOPUS'
+        # matches all messy variants ('q1', 'quarter 1', 'Scopus, Q1', '(Q1,IF-3.9)SCIE,Scopus', etc.)
+        target_canonical_indexing = (
+            normalize_journal_indexing(filters["indexing"])
+            if filters.get("indexing")
+            else None
+        )
 
         if filters.get("journal") and j_journal in journal_table.c:
             target_j = f"%{str(filters['journal']).lower().strip()}%"
@@ -175,6 +180,10 @@ class JournalsAnalyticsRepository:
             final_score = vc if vc > 0 else (dn if dn > 0 else (dr if dr > 0 else (hd if hd > 0 else sc)))
             row_dict["final_validated_score"] = float(final_score)
             row_dict["faculty_email"] = str(row_dict.get("f_email") or row_dict.get("j_faculty_email") or "").lower().strip()
+            canonical_idx = normalize_journal_indexing(row_dict.get("indexing"))
+            row_dict["normalized_indexing"] = canonical_idx
+            if target_canonical_indexing and canonical_idx.lower() != target_canonical_indexing.lower():
+                continue
             rows.append(row_dict)
         return rows
 
@@ -461,10 +470,7 @@ class JournalsAnalyticsRepository:
             desig = profile.get("designation") or (pubs[0].get("designation") if pubs else "N/A")
 
             total_pubs = len(pubs)
-            indexed_pubs = sum(
-                1 for r in pubs
-                if str(r.get("indexing") or "").strip().lower() and str(r.get("indexing") or "").strip().lower() not in unindexed_values
-            )
+            indexed_pubs = sum(1 for r in pubs if is_indexed_journal(r.get("indexing")))
 
             years_set = set()
             scores = []
@@ -596,13 +602,9 @@ class JournalsAnalyticsRepository:
         unindexed_values = {"unindexed", "none", "n/a", "na", "not indexed", ""}
 
         for r in joined_rows:
-            raw_ind = str(r.get("indexing") or "").strip()
-            ind_lower = raw_ind.lower()
-            if not raw_ind or ind_lower in unindexed_values:
-                cat_name = "Unindexed / Missing"
+            cat_name = r.get("normalized_indexing") or normalize_journal_indexing(r.get("indexing"))
+            if cat_name == "Unindexed / Missing":
                 missing_indexing += 1
-            else:
-                cat_name = raw_ind.upper()
 
             indexing_counts[cat_name] = indexing_counts.get(cat_name, 0) + 1
             indexing_scores.setdefault(cat_name, []).append(float(r.get("final_validated_score") or 0.0))
@@ -732,8 +734,8 @@ class JournalsAnalyticsRepository:
             j_name = str(r.get("journal") or "Unspecified").strip()
             journal_counts[j_name] = journal_counts.get(j_name, 0) + 1
 
-            ind = str(r.get("indexing") or "Unindexed").strip()
-            if not ind or ind.lower() in unindexed_values:
+            ind = r.get("normalized_indexing") or normalize_journal_indexing(r.get("indexing"), missing_label="Unindexed")
+            if ind == "Unindexed / Missing":
                 ind = "Unindexed"
             indexing_counts[ind] = indexing_counts.get(ind, 0) + 1
 

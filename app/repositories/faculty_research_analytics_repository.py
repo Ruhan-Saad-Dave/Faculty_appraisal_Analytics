@@ -1206,30 +1206,42 @@ class FacultyResearchAnalyticsRepository:
                 FROM mv_research_filter_options
             """)).mappings().first()
             if mv_options:
+                from app.utils.entity_resolution import (
+                    normalize_funding_agency,
+                    normalize_journal_indexing,
+                    normalize_patent_status,
+                    normalize_project_status,
+                )
                 options = {
                     "academic_years": list(mv_options["academic_years"] or []),
                     "schools": list(mv_options["schools"] or []),
                     "departments": list(mv_options["departments"] or []),
                     "designations": list(mv_options["designations"] or []),
-                    "indexing": list(mv_options["indexing"] or []),
-                    "patent_statuses": self._distinct("patents", "patent_status"),
-                    "project_statuses": self._distinct("research_projects", "project_status"),
-                    "funding_agencies": self._distinct("research_projects", "agency"),
+                    "indexing": sorted({normalize_journal_indexing(v) for v in (mv_options["indexing"] or []) if v}),
+                    "patent_statuses": sorted({normalize_patent_status(v) for v in self._distinct("patents", "patent_status") if v}),
+                    "project_statuses": sorted({normalize_project_status(v) for v in self._distinct("research_projects", "project_status") if v}),
+                    "funding_agencies": sorted({normalize_funding_agency(v) for v in self._distinct("research_projects", "agency") if v}),
                 }
                 set_cache(cache_key, options, ttl_seconds=300)
                 return options
         except Exception:
             self.db.rollback()
 
+        from app.utils.entity_resolution import (
+            normalize_funding_agency,
+            normalize_journal_indexing,
+            normalize_patent_status,
+            normalize_project_status,
+        )
         options = {
             "academic_years": self._distinct("faculty_profiles", "academic_year"),
             "schools": self._distinct("faculty_profiles", "school"),
             "departments": self._distinct("faculty_profiles", "department"),
             "designations": self._distinct("faculty_profiles", "designation"),
-            "indexing": self._distinct("journal_publications", "indexing"),
-            "patent_statuses": self._distinct("patents", "patent_status"),
-            "project_statuses": self._distinct("research_projects", "project_status"),
-            "funding_agencies": self._distinct("research_projects", "agency"),
+            "indexing": sorted({normalize_journal_indexing(v) for v in self._distinct("journal_publications", "indexing") if v}),
+            "patent_statuses": sorted({normalize_patent_status(v) for v in self._distinct("patents", "patent_status") if v}),
+            "project_statuses": sorted({normalize_project_status(v) for v in self._distinct("research_projects", "project_status") if v}),
+            "funding_agencies": sorted({normalize_funding_agency(v) for v in self._distinct("research_projects", "agency") if v}),
         }
         set_cache(cache_key, options, ttl_seconds=300)
         return options

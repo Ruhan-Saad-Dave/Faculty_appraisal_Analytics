@@ -12,6 +12,7 @@ from app.core.constants import (
     YEAR_COLUMNS,
 )
 from app.models.schema_reflector import SchemaReflector
+from app.utils.entity_resolution import build_fuzzy_entity_map, normalize_publisher
 
 
 class BooksAnalyticsRepository:
@@ -84,9 +85,9 @@ class BooksAnalyticsRepository:
                 missing_isbn_count += 1
 
             role = str(r.get("role") or r.get("first_author") or "").lower().strip()
-            if "first" in role:
+            if "first" in role or role in ("yes", "true", "1"):
                 first_author_count += 1
-            elif "co" in role:
+            elif "co" in role or role in ("no", "false"):
                 coauthored_count += 1
 
         pub_fac_count = len(publishing_emails)
@@ -249,9 +250,12 @@ class BooksAnalyticsRepository:
         """Compute Publisher Analytics sorted by total_books descending."""
         rows = self._get_filtered_joined_rows(filters)
 
+        raw_pubs = [normalize_publisher(r.get("publisher")) for r in rows]
+        fuzzy_pub_map = build_fuzzy_entity_map(raw_pubs)
+
         pub_map: Dict[str, Dict[str, Any]] = {}
-        for r in rows:
-            pub_name = str(r.get("publisher") or "Not Specified").strip()
+        for r, norm_pub in zip(rows, raw_pubs):
+            pub_name = fuzzy_pub_map.get(norm_pub, norm_pub)
             email = str(r.get("faculty_email") or "").lower().strip()
             isbn = str(r.get("isbn") or "").strip()
             score = float(r.get("final_validated_score") or 0.0)
@@ -461,7 +465,7 @@ class BooksAnalyticsRepository:
             year = str(r["academic_year"] or "Unknown")
             yearly_map[year] = yearly_map.get(year, 0) + 1
 
-            pub = str(r["publisher"] or "Not Specified")
+            pub = normalize_publisher(r.get("publisher"))
             pub_map[pub] = pub_map.get(pub, 0) + 1
 
             total_score += r["score"]

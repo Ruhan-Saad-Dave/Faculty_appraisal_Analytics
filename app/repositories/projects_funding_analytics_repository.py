@@ -18,6 +18,12 @@ from app.core.constants import (
     YEAR_COLUMNS,
 )
 from app.models.schema_reflector import SchemaReflector
+from app.utils.entity_resolution import (
+    build_fuzzy_entity_map,
+    normalize_funding_agency,
+    normalize_project_role,
+    normalize_project_status,
+)
 
 
 def is_valid_filter(val: Any) -> bool:
@@ -30,39 +36,11 @@ def is_valid_filter(val: Any) -> bool:
 
 
 def normalize_status(raw_status: Optional[str]) -> str:
-    if not raw_status or not str(raw_status).strip():
-        return "Unknown"
-    s = str(raw_status).strip().lower()
-    if "sanc" in s or "approve" in s or "grant" in s or "award" in s:
-        return "Sanctioned"
-    if "ongoi" in s or "in progress" in s or "active" in s or "current" in s:
-        return "Ongoing"
-    if "complet" in s or "finish" in s or "done" in s:
-        return "Completed"
-    if "submit" in s:
-        return "Submitted"
-    if "propos" in s:
-        return "Proposed"
-    if "reject" in s or "refus" in s or "declin" in s:
-        return "Rejected"
-    if "close" in s or "terminat" in s:
-        return "Closed"
-    return "Unknown"
+    return normalize_project_status(raw_status)
 
 
 def normalize_role(raw_role: Optional[str]) -> str:
-    if not raw_role or not str(raw_role).strip():
-        return "Other"
-    r = str(raw_role).strip().lower()
-    if "co-pi" in r or "co pi" in r or "co-principal" in r or "coprincipal" in r:
-        return "Co-Principal Investigator"
-    if "principal" in r or r == "pi" or "project leader" in r or "lead investigator" in r:
-        return "Principal Investigator"
-    if "co-i" in r or "co i" in r or "co-investigator" in r or "coinvestigator" in r:
-        return "Co-Investigator"
-    if "member" in r or "team" in r or "researcher" in r or "fellow" in r:
-        return "Team Member"
-    return "Other"
+    return normalize_project_role(raw_role)
 
 
 def parse_numeric_year(val: Any) -> Optional[int]:
@@ -524,10 +502,14 @@ class ProjectsFundingAnalyticsRepository:
         all_projects = self._get_all_projects(filters)
         proposals = self._get_filtered_proposals(filters)
 
+        proj_agencies = [normalize_funding_agency(r.get("agency")) for r in all_projects]
+        prop_agencies = [normalize_funding_agency(r.get("agency")) for r in proposals]
+        fuzzy_ag_map = build_fuzzy_entity_map(proj_agencies + prop_agencies)
+
         agency_stats: Dict[str, Dict[str, Any]] = {}
 
-        for r in all_projects:
-            ag = str(r.get("agency") or "Unspecified").strip()
+        for r, norm_ag in zip(all_projects, proj_agencies):
+            ag = fuzzy_ag_map.get(norm_ag, norm_ag)
             agency_stats.setdefault(ag, {
                 "agency": ag,
                 "funded_project_count": 0,
@@ -541,8 +523,8 @@ class ProjectsFundingAnalyticsRepository:
             if r.get("faculty_email"):
                 agency_stats[ag]["faculty_set"].add(r["faculty_email"])
 
-        for r in proposals:
-            ag = str(r.get("agency") or "Unspecified").strip()
+        for r, norm_ag in zip(proposals, prop_agencies):
+            ag = fuzzy_ag_map.get(norm_ag, norm_ag)
             agency_stats.setdefault(ag, {
                 "agency": ag,
                 "funded_project_count": 0,

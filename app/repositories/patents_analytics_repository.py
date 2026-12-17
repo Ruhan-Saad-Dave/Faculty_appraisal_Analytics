@@ -16,37 +16,15 @@ from app.core.constants import (
 from math import ceil
 from app.models.schema_reflector import SchemaReflector
 from app.utils.deduplication import get_patent_dedupe_key, group_records_by_key
+from app.utils.entity_resolution import normalize_patent_scope, normalize_patent_status
 
 
 def normalize_status(raw_status: Optional[str]) -> str:
-    if not raw_status or not str(raw_status).strip():
-        return "Unknown"
-    s = str(raw_status).strip().lower()
-    if "grant" in s:
-        return "Granted"
-    if "fil" in s or "submit" in s or "appli" in s or "appl" in s:
-        return "Filed"
-    if "pub" in s:
-        return "Published"
-    if "pend" in s or "wait" in s or "process" in s or "review" in s or "under" in s:
-        return "Pending"
-    if "reject" in s or "refus" in s or "abandon" in s:
-        return "Rejected"
-    if "expir" in s or "laps" in s:
-        return "Expired"
-    return "Unknown"
+    return normalize_patent_status(raw_status)
 
 
-
-def normalize_scope(raw_scope: Optional[str]) -> str:
-    if not raw_scope or not str(raw_scope).strip():
-        return "Unknown"
-    sc = str(raw_scope).strip().lower()
-    if any(term in sc for term in ["domestic", "national", "india", "indian"]):
-        return "Domestic"
-    if any(term in sc for term in ["international", "foreign", "global", "pct", "us", "usa", "ep", "wipo", "eu"]):
-        return "International"
-    return "Unknown"
+def normalize_scope(raw_scope: Optional[str], fallback_type: Optional[str] = None) -> str:
+    return normalize_patent_scope(raw_scope, fallback_type=fallback_type)
 
 
 def parse_numeric_year(val: Any) -> Optional[int]:
@@ -243,7 +221,7 @@ class PatentsAnalyticsRepository:
             rd = dict(r._mapping)
             rd["faculty_email"] = str(rd.get("f_email") or rd.get("p_faculty_email") or "").lower().strip()
             rd["normalized_status"] = normalize_status(rd.get("patent_status"))
-            rd["normalized_scope"] = normalize_scope(rd.get("scope"))
+            rd["normalized_scope"] = normalize_scope(rd.get("scope"), fallback_type=rd.get("type"))
 
             # Filter by status / scope if provided
             if filters.get("status") and rd["normalized_status"].lower() != str(filters["status"]).lower().strip():

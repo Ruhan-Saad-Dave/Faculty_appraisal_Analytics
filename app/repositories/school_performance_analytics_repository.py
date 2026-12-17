@@ -16,6 +16,7 @@ from app.core.constants import (
     YEAR_COLUMNS,
 )
 from app.models.schema_reflector import SchemaReflector
+from app.utils.entity_resolution import normalize_funding_agency
 
 
 def parse_numeric_year(val: Any) -> Optional[int]:
@@ -318,7 +319,7 @@ class SchoolPerformanceAnalyticsRepository:
                 if cat in ("research_projects", "external_projects"):
                     amt = r.get("amount", 0.0)
                     s_dict["total_funding"] += amt
-                    ag = str(r.get("agency") or "Unspecified").strip()
+                    ag = normalize_funding_agency(r.get("agency"))
                     if ag:
                         s_dict["funding_agency_map"].setdefault(ag, {"amount": 0.0, "count": 0})
                         s_dict["funding_agency_map"][ag]["amount"] += amt

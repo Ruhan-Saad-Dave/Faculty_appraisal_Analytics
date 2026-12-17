@@ -1,17 +1,11 @@
+from app.utils.entity_resolution import normalize_journal_indexing
+
+
 def normalize_indexing(value: object) -> str:
-    if value is None:
-        return "Not specified"
+    """
+    Canonical journal indexing & quartile normalizer (backward-compatible entrypoint).
+    Unifies Q1/Q2/Q3/Q4, quarter/quartile variants, SCI/SCIE/WoS, Scopus, ESCI, UGC-CARE, ABDC.
+    """
+    return normalize_journal_indexing(value, missing_label="Not specified")
 
-    text = str(value).strip().lower()
-    if not text:
-        return "Not specified"
-
-    if any(token in text for token in ("sci", "scie", "web of science", "wos")):
-        return "SCI / Web of Science"
-    if "scopus" in text:
-        return "Scopus"
-    if "ugc" in text:
-        return "UGC"
-
-    return "Other"
 

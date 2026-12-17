@@ -14,6 +14,11 @@ from app.core.constants import (
     YEAR_COLUMNS,
 )
 from app.models.schema_reflector import SchemaReflector
+from app.utils.entity_resolution import (
+    normalize_conference_type,
+    normalize_event_level,
+    normalize_funding_agency,
+)
 
 
 def parse_numeric_year(val: Any) -> Optional[int]:
@@ -374,16 +379,15 @@ class ConferencesAwardsAnalyticsRepository:
             yr = str(r.get("academic_year") or "Unspecified")
             conf_by_yr[yr] = conf_by_yr.get(yr, 0) + 1
 
-            t = str(r.get("type") or "Unspecified")
+            t = normalize_conference_type(r.get("type"))
             conf_by_type[t] = conf_by_type.get(t, 0) + 1
 
-            lvl = str(r.get("level") or "Unspecified")
+            lvl = normalize_event_level(r.get("level"))
             conf_by_level[lvl] = conf_by_level.get(lvl, 0) + 1
 
-            lvl_lower = lvl.lower()
-            if "international" in lvl_lower or "global" in lvl_lower:
+            if lvl == "International":
                 nat_vs_intl["international"] += 1
-            elif "national" in lvl_lower or "domestic" in lvl_lower:
+            elif lvl == "National":
                 nat_vs_intl["national"] += 1
             else:
                 nat_vs_intl["other"] += 1
@@ -414,10 +418,10 @@ class ConferencesAwardsAnalyticsRepository:
             s = str(r.get("school") or "Unassigned")
             award_by_sch[s] = award_by_sch.get(s, 0) + 1
 
-            lvl = str(r.get("level") or "Unspecified")
+            lvl = normalize_event_level(r.get("level"))
             award_by_level[lvl] = award_by_level.get(lvl, 0) + 1
 
-            ag = str(r.get("agency") or "Unspecified")
+            ag = normalize_funding_agency(r.get("agency"))
             award_by_agency[ag] = award_by_agency.get(ag, 0) + 1
 
             yr = str(r.get("academic_year") or "Unspecified")
