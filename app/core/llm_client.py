@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import re
+import time
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, Type, TypeVar
 from urllib.parse import urlparse
@@ -27,6 +28,26 @@ from pydantic import BaseModel, ValidationError
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
+
+UNAVAILABLE_USER_MESSAGE = "AI features are not available right now."
+_PROBE_TTL_SECONDS = 30.0
+_PROBE_CACHE: dict[str, Any] = {
+    "key": None,
+    "checked_at": 0.0,
+    "reachable": False,
+    "error": None,
+}
+
+
+class LlmUnavailableError(RuntimeError):
+    """Raised when the Local LLM service is disabled, unconfigured, or unreachable."""
+
+
+def reset_llm_probe_cache() -> None:
+    _PROBE_CACHE["key"] = None
+    _PROBE_CACHE["checked_at"] = 0.0
+    _PROBE_CACHE["reachable"] = False
+    _PROBE_CACHE["error"] = None
 
 
 @dataclass
@@ -42,6 +63,7 @@ class LlmConfig:
     temperature: float
     max_tokens: int
     custom_response_path: str
+    allow_local_fallback: bool = False
 
     @property
     def is_live_configured(self) -> bool:
@@ -82,6 +104,7 @@ def load_llm_config() -> LlmConfig:
         temperature=max(0.0, min(1.0, float(os.getenv("LLM_TEMPERATURE", "0.1")))),
         max_tokens=max(256, min(4096, int(os.getenv("LLM_MAX_TOKENS", "1024")))),
         custom_response_path=os.getenv("LLM_CUSTOM_RESPONSE_PATH", "response").strip() or "response",
+        allow_local_fallback=os.getenv("LLM_ALLOW_LOCAL_FALLBACK", "false").strip().lower() in ("1", "true", "yes", "on"),
     )
 
 
@@ -193,10 +216,12 @@ def generate_structured_json_sync(
     warnings: list[str] = []
 
     if not cfg.is_live_configured:
+        if not cfg.allow_local_fallback:
+            raise LlmUnavailableError(UNAVAILABLE_USER_MESSAGE)
         raw_obj = fallback_builder()
         validated = schema_cls.model_validate(raw_obj)
         warnings.append(
-            "Local LLM VM is on standby (Smart Local Prompt mode). "
+            "Local LLM VM is not yet connected (running in local dev fallback mode). "
             "Set LLM_ENABLED=true, LLM_BASE_URL, and LLM_MODEL to connect your server LLM."
         )
         return validated, "local_heuristic", warnings
@@ -218,22 +243,93 @@ def generate_structured_json_sync(
                 "Return ONLY a single valid JSON object matching the exact schema."
             )
         except httpx.HTTPError as exc:
-            raise RuntimeError(f"Could not reach Local LLM VM ({cfg.safe_host}): {exc}") from exc
+            logger.error("Analytics Local LLM VM HTTP error: %s", exc)
+            reset_llm_probe_cache()
+            raise LlmUnavailableError(UNAVAILABLE_USER_MESSAGE) from exc
 
     raise RuntimeError(f"Local LLM output failed schema validation after retry: {last_err}")
 
 
-def get_llm_status() -> dict[str, Any]:
+def probe_llm_endpoint_sync(cfg: LlmConfig) -> tuple[bool, Optional[str]]:
+    """Lightweight connectivity probe against the configured local LLM server."""
+    try:
+        headers = _build_headers(cfg)
+        probe_url = (
+            f"{cfg.base_url}/models"
+            if cfg.provider == "openai_compatible"
+            else (f"{cfg.base_url}/api/tags" if cfg.provider == "ollama" else cfg.base_url)
+        )
+        with httpx.Client(timeout=2.5) as client:
+            r = client.get(probe_url, headers=headers)
+            if r.status_code < 500:
+                return True, None
+            return False, f"HTTP {r.status_code}"
+    except Exception as exc:
+        return False, type(exc).__name__
+
+
+def get_llm_status(probe: bool = True, force: bool = False) -> dict[str, Any]:
     cfg = load_llm_config()
+
+    if not cfg.is_live_configured:
+        if cfg.allow_local_fallback:
+            return {
+                "enabled": cfg.enabled,
+                "provider": cfg.provider,
+                "configured": False,
+                "available": True,
+                "reachable": False,
+                "model": cfg.model or None,
+                "host": cfg.safe_host,
+                "mode_label": "Local Dev Fallback Mode",
+                "reason": None,
+                "probe_error": None,
+            }
+        return {
+            "enabled": cfg.enabled,
+            "provider": cfg.provider,
+            "configured": False,
+            "available": False,
+            "reachable": False,
+            "model": cfg.model or None,
+            "host": cfg.safe_host,
+            "mode_label": "Unavailable (Offline)",
+            "reason": UNAVAILABLE_USER_MESSAGE,
+            "probe_error": None,
+        }
+
+    reachable: Optional[bool] = None
+    probe_error: Optional[str] = None
+    cache_key = f"{cfg.provider}|{cfg.base_url}|{cfg.model}"
+    now = time.monotonic()
+
+    if probe:
+        if not force and _PROBE_CACHE["key"] == cache_key and (now - _PROBE_CACHE["checked_at"]) < _PROBE_TTL_SECONDS:
+            reachable = bool(_PROBE_CACHE["reachable"])
+            probe_error = _PROBE_CACHE["error"]
+        else:
+            reachable, probe_error = probe_llm_endpoint_sync(cfg)
+            _PROBE_CACHE["key"] = cache_key
+            _PROBE_CACHE["checked_at"] = now
+            _PROBE_CACHE["reachable"] = bool(reachable)
+            _PROBE_CACHE["error"] = probe_error
+    else:
+        reachable = True
+
+    available = bool(reachable)
     return {
         "enabled": cfg.enabled,
         "provider": cfg.provider,
-        "configured": cfg.is_live_configured,
+        "configured": True,
+        "available": available,
+        "reachable": reachable,
         "model": cfg.model or None,
         "host": cfg.safe_host,
         "mode_label": (
-            f"Connected ({cfg.provider}: {cfg.model})"
-            if cfg.is_live_configured
-            else "Smart Local Prompt Mode (LLM VM Standby)"
+            f"Online ({cfg.provider}: {cfg.model})"
+            if available
+            else "Offline (LLM Server Unreachable)"
         ),
+        "reason": None if available else UNAVAILABLE_USER_MESSAGE,
+        "probe_error": probe_error,
     }

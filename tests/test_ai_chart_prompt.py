@@ -69,6 +69,9 @@ def test_ai_chart_prompt_scoping_zero_pii_and_live_retry(tmp_path, monkeypatch):
             db.close()
 
     monkeypatch.setenv("LLM_ENABLED", "false")
+    monkeypatch.delenv("LLM_BASE_URL", raising=False)
+    monkeypatch.delenv("LLM_ALLOW_LOCAL_FALLBACK", raising=False)
+    llm_client.reset_llm_probe_cache()
     app.dependency_overrides[get_db] = override_get_db
     try:
         client = TestClient(app)
@@ -80,13 +83,25 @@ def test_ai_chart_prompt_scoping_zero_pii_and_live_retry(tmp_path, monkeypatch):
         hr_hdr = _login_hdr(client, "hr@demo.dypiu.ac.in")
         dir_hdr = _login_hdr(client, "director.socsea@demo.dypiu.ac.in")
 
-        # 2. LLM status check (no secrets)
+        # 2. Default offline safety gate (available=False, draft blocked with HTTP 503, zero secrets)
         st = client.get("/api/v1/analytics/custom/llm-status", headers=hr_hdr)
         assert st.status_code == 200
-        assert st.json()["configured"] is False
-        assert "api_key" not in st.json()
+        st_body = st.json()
+        assert st_body["configured"] is False
+        assert st_body["available"] is False
+        assert "not available" in (st_body.get("reason") or "").lower()
+        assert "api_key" not in st_body
 
-        # 3. Natural-language chart prompts in standby mode
+        r_blocked = client.post(
+            "/api/v1/analytics/custom/ai-draft-chart",
+            headers=hr_hdr,
+            json={"prompt": "Show average final percentage by school"},
+        )
+        assert r_blocked.status_code == 503, r_blocked.text
+        assert "not available" in r_blocked.text.lower()
+
+        # 3. Natural-language chart prompts when local dev fallback is explicitly opted in
+        monkeypatch.setenv("LLM_ALLOW_LOCAL_FALLBACK", "true")
         r1 = client.post(
             "/api/v1/analytics/custom/ai-draft-chart",
             headers=hr_hdr,
@@ -145,11 +160,41 @@ def test_ai_chart_prompt_scoping_zero_pii_and_live_retry(tmp_path, monkeypatch):
         assert r_dir_ok.json()["preview"]["access_scope"]["scope"] == "school"
         assert r_dir_ok.json()["preview"]["summary"]["total_records"] > 0
 
-        # 5. Live LLM VM Simulation + ZERO-PII check + automatic validation retry
+        # 5. Live LLM VM Simulation: unreachable (503) -> comes online (200) + ZERO-PII + retry
+        monkeypatch.delenv("LLM_ALLOW_LOCAL_FALLBACK", raising=False)
         monkeypatch.setenv("LLM_ENABLED", "true")
         monkeypatch.setenv("LLM_PROVIDER", "ollama")
         monkeypatch.setenv("LLM_BASE_URL", "http://10.99.0.10:11434")
         monkeypatch.setenv("LLM_MODEL", "llama3.1:8b")
+        llm_client.reset_llm_probe_cache()
+
+        probe_state = {"online": False}
+
+        def _fake_probe_sync(cfg):
+            return (True, None) if probe_state["online"] else (False, "ConnectError")
+
+        monkeypatch.setattr(llm_client, "probe_llm_endpoint_sync", _fake_probe_sync)
+
+        st_down = client.get("/api/v1/analytics/custom/llm-status?force=true", headers=hr_hdr)
+        assert st_down.status_code == 200
+        assert st_down.json()["configured"] is True
+        assert st_down.json()["available"] is False
+        assert st_down.json()["reachable"] is False
+
+        r_down = client.post(
+            "/api/v1/analytics/custom/ai-draft-chart",
+            headers=hr_hdr,
+            json={"prompt": "Compare all schools by final percentage"},
+        )
+        assert r_down.status_code == 503
+
+        # LLM server comes online -> unlocks automatically
+        probe_state["online"] = True
+        llm_client.reset_llm_probe_cache()
+        st_up = client.get("/api/v1/analytics/custom/llm-status?force=true", headers=hr_hdr)
+        assert st_up.status_code == 200
+        assert st_up.json()["available"] is True
+        assert st_up.json()["reachable"] is True
 
         captured_prompts = []
 
@@ -195,5 +240,6 @@ def test_ai_chart_prompt_scoping_zero_pii_and_live_retry(tmp_path, monkeypatch):
             assert "Priya Iyer" not in sent
             assert "password_hash" not in sent or "failed schema validation" in sent
     finally:
+        llm_client.reset_llm_probe_cache()
         app.dependency_overrides.clear()
         engine.dispose()

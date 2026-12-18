@@ -6,7 +6,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_analytics_role
-from app.core.llm_client import generate_structured_json_sync, get_llm_status
+from app.core.llm_client import (
+    LlmUnavailableError,
+    UNAVAILABLE_USER_MESSAGE,
+    generate_structured_json_sync,
+    get_llm_status,
+)
 from app.database import get_db
 from app.repositories.custom_analytics_repository import CustomAnalyticsRepository
 from app.schemas.custom_analytics import (
@@ -318,10 +323,12 @@ def _heuristic_chart_from_prompt(prompt: str, metadata: dict) -> dict:
 
 @router.get("/llm-status")
 def get_custom_analytics_llm_status(
+    probe: bool = Query(True, description="Actively check Local LLM VM reachability (cached 30s)"),
+    force: bool = Query(False, description="Bypass cache and probe immediately"),
     _: dict = Depends(require_analytics_role),
 ):
-    """Return secret-free Local LLM VM configuration status for Custom Analytics."""
-    return get_llm_status()
+    """Return secret-free Local LLM VM availability & reachability status for Custom Analytics."""
+    return get_llm_status(probe=probe, force=force)
 
 
 @router.post("/ai-draft-chart")
@@ -334,7 +341,15 @@ def ai_draft_custom_chart(
     Convert a natural-language analytics prompt into a strictly validated CustomChartSpec
     and immediately execute a live scoped preview.
     Security guarantee: ZERO faculty PII is sent to the LLM — only schema metadata & prompt.
+    Safety gate: returns HTTP 503 when the Local LLM service is offline or unavailable.
     """
+    llm_status = get_llm_status(probe=True)
+    if not llm_status.get("available"):
+        raise HTTPException(
+            status_code=503,
+            detail=llm_status.get("reason") or UNAVAILABLE_USER_MESSAGE,
+        )
+
     repo = CustomAnalyticsRepository(db)
     metadata = repo.get_metadata(user)
 
@@ -357,6 +372,8 @@ def ai_draft_custom_chart(
             schema_cls=AiChartDraftOutput,
             fallback_builder=lambda: _heuristic_chart_from_prompt(payload.prompt, metadata),
         )
+    except LlmUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc) or UNAVAILABLE_USER_MESSAGE) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 

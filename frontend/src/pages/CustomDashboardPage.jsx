@@ -54,6 +54,19 @@ export default function CustomDashboardPage() {
     loadAll(globalYear)
   }, [globalYear, loadAll])
 
+  // Background check every 45s so AI chart builder unlocks automatically when Local LLM comes online
+  useEffect(() => {
+    let active = true
+    const poll = setInterval(() => {
+      customAnalyticsApi.getLlmStatus()
+        .then((res) => { if (active && res) setLlmStatus(res) })
+        .catch(() => { if (active) setLlmStatus({ available: false, reason: 'AI features are not available right now.' }) })
+    }, 45000)
+    return () => { active = false; clearInterval(poll) }
+  }, [])
+
+  const llmAvailable = Boolean(llmStatus?.available)
+
   function flashNotice(msg) {
     setNotice(msg)
     setTimeout(() => setNotice(''), 3500)
@@ -126,6 +139,10 @@ export default function CustomDashboardPage() {
   async function handleAiPromptSubmit(e) {
     e.preventDefault()
     setAiError('')
+    if (!llmAvailable) {
+      setAiError('AI features are not available right now.')
+      return
+    }
     if (!aiPrompt.trim() || aiPrompt.trim().length < 3) {
       setAiError('Describe the chart you want to create (e.g., "Average final % by school").')
       return
@@ -272,65 +289,80 @@ export default function CustomDashboardPage() {
       {/* Ask AI to Build a Chart (Pluggable Local LLM VM) */}
       <section style={{
         marginBottom: 20, padding: '16px 18px', borderRadius: 14,
-        background: 'linear-gradient(135deg, rgba(99,102,241,0.11), rgba(6,182,212,0.08))',
-        border: '1px solid rgba(129,140,248,0.32)',
+        background: llmAvailable
+          ? 'linear-gradient(135deg, rgba(99,102,241,0.11), rgba(6,182,212,0.08))'
+          : 'rgba(15,23,42,0.55)',
+        border: llmAvailable
+          ? '1px solid rgba(129,140,248,0.32)'
+          : '1px solid rgba(148,163,184,0.2)',
       }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 12.5, fontWeight: 800, color: '#e0e7ff' }}>
+            <span style={{ fontSize: 12.5, fontWeight: 800, color: llmAvailable ? '#e0e7ff' : 'var(--text-2)' }}>
               ✨ Ask AI to Build a Chart
             </span>
             <span style={{
               fontSize: 10, fontWeight: 700, padding: '2px 8px', borderRadius: 999,
-              background: llmStatus?.configured ? 'rgba(34,197,94,0.18)' : 'rgba(99,102,241,0.2)',
-              color: llmStatus?.configured ? '#86efac' : '#c7d2fe',
-              border: `1px solid ${llmStatus?.configured ? 'rgba(34,197,94,0.4)' : 'rgba(129,140,248,0.35)'}`,
+              background: llmAvailable ? 'rgba(34,197,94,0.18)' : 'rgba(245,158,11,0.15)',
+              color: llmAvailable ? '#86efac' : '#fcd34d',
+              border: `1px solid ${llmAvailable ? 'rgba(34,197,94,0.4)' : 'rgba(245,158,11,0.35)'}`,
             }}>
-              {llmStatus?.mode_label || 'Smart Local Prompt Mode (LLM VM Standby)'}
+              {llmAvailable ? (llmStatus?.mode_label || 'Online') : 'Unavailable (Offline)'}
             </span>
           </div>
-          <span style={{ fontSize: 11, color: 'var(--text-3)' }}>
-            Privacy-safe: zero faculty PII leaves PBAS · strictly scope-enforced
+          <span style={{ fontSize: 11, color: llmAvailable ? 'var(--text-3)' : '#fbbf24', fontWeight: llmAvailable ? 500 : 600 }}>
+            {llmAvailable
+              ? 'Privacy-safe: zero faculty PII leaves PBAS · strictly scope-enforced'
+              : 'AI features are not available right now.'}
           </span>
         </div>
 
-        <form onSubmit={handleAiPromptSubmit} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <form onSubmit={handleAiPromptSubmit} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', opacity: llmAvailable ? 1 : 0.55 }}>
           <input
             type="text"
+            disabled={!llmAvailable}
             value={aiPrompt}
             onChange={(e) => { setAiPrompt(e.target.value); setAiError('') }}
-            placeholder='e.g., "Show average final percentage by school as a horizontal bar for 2026-2027"'
+            placeholder={
+              llmAvailable
+                ? 'e.g., "Show average final percentage by school as a horizontal bar for 2026-2027"'
+                : 'AI features are not available right now — use + New Custom Graph or Starter Templates below.'
+            }
             maxLength={600}
             style={{
               flex: 1, minWidth: 260, padding: '9px 13px', borderRadius: 9, fontSize: 12.5,
               color: 'var(--text-1)', background: 'var(--bg-2)',
               border: '1px solid var(--border-2)', outline: 'none',
+              cursor: llmAvailable ? 'text' : 'not-allowed',
             }}
           />
           <button
             type="submit"
-            disabled={aiLoading}
+            disabled={aiLoading || !llmAvailable}
             style={{
               padding: '9px 16px', borderRadius: 9, border: 'none', fontSize: 12.5, fontWeight: 700,
-              background: 'linear-gradient(135deg, #8b5cf6, #06b6d4)', color: '#fff',
-              cursor: aiLoading ? 'not-allowed' : 'pointer', opacity: aiLoading ? 0.65 : 1,
+              background: llmAvailable ? 'linear-gradient(135deg, #8b5cf6, #06b6d4)' : 'rgba(148,163,184,0.22)',
+              color: '#fff',
+              cursor: (aiLoading || !llmAvailable) ? 'not-allowed' : 'pointer',
+              opacity: (aiLoading || !llmAvailable) ? 0.55 : 1,
             }}
           >
             {aiLoading ? 'Generating…' : 'Generate Graph'}
           </button>
         </form>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 9 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 9, opacity: llmAvailable ? 1 : 0.5 }}>
           <span style={{ fontSize: 10.5, color: 'var(--text-3)', fontWeight: 600 }}>Try:</span>
           {AI_EXAMPLES.map((ex) => (
             <button
               key={ex}
               type="button"
-              onClick={() => setAiPrompt(ex)}
+              disabled={!llmAvailable}
+              onClick={() => { if (llmAvailable) setAiPrompt(ex) }}
               style={{
                 padding: '3px 9px', borderRadius: 999, fontSize: 10.5, fontWeight: 600,
                 background: 'rgba(255,255,255,0.05)', border: '1px solid var(--border)',
-                color: 'var(--text-2)', cursor: 'pointer',
+                color: 'var(--text-2)', cursor: llmAvailable ? 'pointer' : 'not-allowed',
               }}
             >
               {ex}
