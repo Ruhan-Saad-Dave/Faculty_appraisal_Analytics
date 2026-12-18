@@ -133,4 +133,24 @@ Every saved or AI-generated chart is stored and validated as a declarative JSON 
 
 See the complete server setup guide in `Faculty_appraisal/Docs/LOCAL_LLM_AND_AI_INTEGRATION_GUIDE.md`.
 
-In short: set `LLM_ENABLED=true`, `LLM_PROVIDER` (`openai_compatible`, `ollama`, or `custom_http`), `LLM_BASE_URL`, `LLM_MODEL`, and optional `LLM_API_KEY` in `.env` and restart the container. When `LLM_ENABLED=false`, the prompt bar continues working cleanly in **Smart Local Prompt Mode** using the built-in deterministic parser.
+- **Live Availability Safety Gate (Default):** When `LLM_ENABLED=false` or the configured LLM VM is unreachable, `GET /api/v1/analytics/custom/llm-status` runs a cached `2.5s` reachability probe (`30s` TTL) and returns `"available": false`. `CustomDashboardPage.jsx` polls every `45s`, disables the AI prompt box/chips/button with `"AI features are not available right now."`, and `POST /api/v1/analytics/custom/ai-draft-chart` enforces `HTTP 503`.
+- **Automatic Recovery:** Once `LLM_ENABLED=true`, `LLM_PROVIDER`, `LLM_BASE_URL`, and `LLM_MODEL` point to a running LLM VM, background polling unlocks the AI prompt controls automatically without a frontend rebuild.
+- **Local Dev Testing:** Set `LLM_ALLOW_LOCAL_FALLBACK=true` locally to opt into the deterministic parser for unit tests/offline demos.
+
+---
+
+## 6. Canonical Entity Resolution & Data Quality Normalization
+
+Implemented in `app/utils/entity_resolution.py` and applied consistently across all Research & Performance repositories (`faculty_research_analytics_repository.py`, `journals`, `books`, `patents`, `projects_funding`, `conferences_awards`, `department_performance`, `school_performance`, `research_analytics`):
+
+- **Journal Indexing / Quartile Normalization:** Collapses messy free-text entries (`q1`, `Q1`, `Quarter 1`, `Scopus`, `SCOPUS`, `scopus indexed`, `UGC Care`, `SCI/SCIE`, `WoS`, `NA`, `Not specified`, etc.) into clean canonical categories (`Q1`, `Q2`, `Q3`, `Q4`, `Scopus`, `SCI / Web of Science`, `UGC-CARE`, `Peer-Reviewed / Other`, `Not Specified`).
+- **Publisher, Agency, Patent Status & Designation Normalization:** Canonicalizes publishers (e.g., `Springer Nature`, `Elsevier`, `IEEE`, `Taylor & Francis`, `Wiley`), patent statuses (`Granted`, `Published`, `Filed / Under Review`), academic designations, and school-level department labels (`SoCSEA (School-level)` instead of `SoCSEA (No department)`).
+- **Effective Grand Max & Year Union:** Computes dynamic `effectiveGrandMax` per faculty record (preventing false score-band cliffs across standard vs. creative vs. dynamic forms) and unions `academic_years` across teaching, non-teaching, and snapshot tables.
+- **DB-Outage Hardening (`app/core/security.py`):** If PostgreSQL is unreachable, authentication fails closed with **`HTTP 503`** instead of falling back to an unverified JWT-only identity.
+
+---
+
+## 7. Usability & UI Architecture
+
+- **Sidebar Hover Tooltips & Page Guide Strips:** Every navigation item exposes a concise hover tooltip (`frontend/src/constants/pageGuides.js`) and renders a contextual info banner at the top of each page explaining what the report measures.
+- **Executive Ranked Bar List (`BubbleCloudChart.jsx`):** Replaced legacy overlapping bubble clouds with a responsive ranked progress-bar breakdown supporting full category labels, counts, percentages, and zero legend clipping.
