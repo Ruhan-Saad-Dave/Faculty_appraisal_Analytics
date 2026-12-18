@@ -1,0 +1,82 @@
+name: PBAS Analytics CI & Testing Auto-Deploy
+
+on:
+  push:
+    branches: [staging, main]
+  pull_request:
+    branches: [staging, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Analytics Backend Tests & Frontend Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Analytics repository
+        uses: actions/checkout@v4
+        with:
+          path: Faculty_appraisal_Analytics
+
+      - name: Checkout sibling Faculty_appraisal (for synthetic demo.db fixture)
+        uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          repository: ${{ github.repository_owner }}/Faculty_appraisal
+          path: Faculty_appraisal
+          token: ${{ secrets.CROSS_REPO_TOKEN || github.token }}
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies + pytest
+        working-directory: Faculty_appraisal_Analytics
+        run: |
+          pip install --no-cache-dir -r requirements.txt
+          pip install --no-cache-dir pytest
+
+      - name: Run Analytics pytest suite
+        working-directory: Faculty_appraisal_Analytics
+        env:
+          JWT_SECRET_KEY: "ci-test-jwt-secret-key-not-for-production-2026"
+        run: |
+          DEMO_DB="$(realpath ../Faculty_appraisal/scripts/local_demo/demo.db 2>/dev/null || true)"
+          if [ -f "$DEMO_DB" ]; then
+            echo "Running full Analytics pytest suite against synthetic demo.db"
+            DATABASE_URL="sqlite:///$DEMO_DB" pytest -q
+          else
+            echo "Sibling demo.db not accessible (add CROSS_REPO_TOKEN for full DB suite); running standalone tests"
+            DATABASE_URL="sqlite:///./ci_standalone.db" pytest tests/test_entity_resolution.py -q
+          fi
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: Faculty_appraisal_Analytics/frontend/package-lock.json
+
+      - name: Build Analytics frontend bundle
+        working-directory: Faculty_appraisal_Analytics/frontend
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+
+  deploy-testing:
+    name: Deploy to Testing Server (:8082)
+    needs: ci
+    if: >-
+      github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/staging' &&
+      vars.ENABLE_STAGING_RUNNER == 'true'
+    runs-on: [self-hosted, pbas-testing]
+    concurrency:
+      group: deploy-testing-analytics
+      cancel-in-progress: false
+    steps:
+      - name: Deploy testing analytics container (production-isolated)
+        run: /home/dypiu/pbas_ci/deploy_test.sh analytics
