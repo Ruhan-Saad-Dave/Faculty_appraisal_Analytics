@@ -37,20 +37,30 @@ jobs:
         working-directory: Faculty_appraisal_Analytics
         run: |
           pip install --no-cache-dir -r requirements.txt
-          pip install --no-cache-dir pytest
+          pip install --no-cache-dir pytest aiosqlite greenlet
+
+      - name: Seed synthetic demo.db (when sibling Faculty_appraisal is available)
+        working-directory: Faculty_appraisal_Analytics
+        run: |
+          if [ -f "../Faculty_appraisal/scripts/local_demo/seed_demo_db.py" ]; then
+            echo "Seeding synthetic demo.db from sibling Faculty_appraisal..."
+            pip install --no-cache-dir -q email-validator python-multipart aiofiles itsdangerous google-cloud-storage fastapi-mail pypdf python-docx pikepdf sqladmin orjson alembic "bcrypt==3.2.0" || true
+            python ../Faculty_appraisal/scripts/local_demo/seed_demo_db.py
+          fi
 
       - name: Run Analytics pytest suite
         working-directory: Faculty_appraisal_Analytics
         env:
+          PYTHONPATH: "."
           JWT_SECRET_KEY: "ci-test-jwt-secret-key-not-for-production-2026"
         run: |
           DEMO_DB="$(realpath ../Faculty_appraisal/scripts/local_demo/demo.db 2>/dev/null || true)"
           if [ -f "$DEMO_DB" ]; then
             echo "Running full Analytics pytest suite against synthetic demo.db"
-            DATABASE_URL="sqlite:///$DEMO_DB" pytest -q
+            DATABASE_URL="sqlite:///$DEMO_DB" python -m pytest -q
           else
             echo "Sibling demo.db not accessible (add CROSS_REPO_TOKEN for full DB suite); running standalone tests"
-            DATABASE_URL="sqlite:///./ci_standalone.db" pytest tests/test_entity_resolution.py -q
+            DATABASE_URL="sqlite:///./ci_standalone.db" python -m pytest tests/test_entity_resolution.py -q
           fi
 
       - name: Set up Node.js 20
