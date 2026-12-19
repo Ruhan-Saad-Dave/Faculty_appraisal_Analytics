@@ -44,7 +44,6 @@ jobs:
         run: |
           if [ -f "../Faculty_appraisal/scripts/local_demo/seed_demo_db.py" ]; then
             echo "Seeding synthetic demo.db from sibling Faculty_appraisal..."
-            pip install --no-cache-dir -q email-validator python-multipart aiofiles itsdangerous google-cloud-storage fastapi-mail pypdf python-docx pikepdf sqladmin orjson alembic "bcrypt==3.2.0" || true
             python ../Faculty_appraisal/scripts/local_demo/seed_demo_db.py
           fi
 
