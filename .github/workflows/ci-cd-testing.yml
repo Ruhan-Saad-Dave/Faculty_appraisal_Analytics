@@ -14,6 +14,7 @@ jobs:
   ci:
     name: Analytics Backend Tests & Frontend Build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout Analytics repository
         uses: actions/checkout@v4
@@ -44,7 +45,7 @@ jobs:
         run: |
           if [ -f "../Faculty_appraisal/scripts/local_demo/seed_demo_db.py" ]; then
             echo "Seeding synthetic demo.db from sibling Faculty_appraisal..."
-            python ../Faculty_appraisal/scripts/local_demo/seed_demo_db.py
+            timeout 60 python ../Faculty_appraisal/scripts/local_demo/seed_demo_db.py
           fi
 
       - name: Run Analytics pytest suite
