@@ -436,3 +436,91 @@ def test_analytics_copilot_guardrails_multiturn_byok_audit_and_friendly_errors(t
         reset_llm_rate_limits()
         app.dependency_overrides.clear()
         engine.dispose()
+
+
+def test_analytics_ai_sessions_cross_device_sync_and_multi_user_isolation(tmp_path, monkeypatch):
+    """Verify per-user cross-device Chart Co-Pilot persistence, live preview re-hydration, and strict Anti-IDOR isolation."""
+    from app.core import llm_client
+    from app.core.llm_guardrails import reset_llm_rate_limits
+    from app.database import get_db
+    from app.main import app
+
+    engine, SessionTest = _make_isolated_db(tmp_path)
+
+    def override_get_db():
+        db = SessionTest()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    monkeypatch.setenv("LLM_ENABLED", "false")
+    monkeypatch.setenv("LLM_ALLOW_LOCAL_FALLBACK", "true")
+    monkeypatch.setenv("LLM_RATE_LIMIT_MAX_REQUESTS", "30")
+    llm_client.reset_llm_probe_cache()
+    reset_llm_rate_limits()
+    app.dependency_overrides[get_db] = override_get_db
+
+    try:
+        client = TestClient(app)
+        hr_hdr = _login_hdr(client, "hr@demo.dypiu.ac.in")
+        dir_hdr = _login_hdr(client, "director.socsea@demo.dypiu.ac.in")
+
+        # 1. HR starts a multi-turn Chart Co-Pilot session on Cabin PC
+        r1 = client.post(
+            "/api/v1/analytics/custom/ai-draft-chart",
+            headers=hr_hdr,
+            json={"prompt": "Build a chart of faculty performance"},
+        )
+        assert r1.status_code == 200, r1.text
+        sid_hr = r1.json()["session_id"]
+        assert sid_hr
+
+        r2 = client.post(
+            "/api/v1/analytics/custom/ai-draft-chart",
+            headers=hr_hdr,
+            json={
+                "prompt": "Show average final percentage by school as a horizontal bar",
+                "session_id": sid_hr,
+            },
+        )
+        assert r2.status_code == 200, r2.text
+        assert r2.json()["session_id"] == sid_hr
+
+        # 2. HR opens Personal Laptop -> resumes session with live re-executed chart preview!
+        lst_hr = client.get("/api/v1/analytics/custom/ai-sessions", headers=hr_hdr)
+        assert lst_hr.status_code == 200
+        assert len(lst_hr.json()["sessions"]) == 1
+        assert lst_hr.json()["sessions"][0]["turn_count"] == 2
+
+        res_hr = client.get(f"/api/v1/analytics/custom/ai-sessions/{sid_hr}", headers=hr_hdr)
+        assert res_hr.status_code == 200
+        body = res_hr.json()
+        assert len(body["messages"]) == 4
+        assert body["latest_result"]["spec"]["chart_type"] == "horizontal_bar"
+        assert len(body["latest_result"]["preview"]["series"]) >= 1
+
+        # 3. Strict Anti-IDOR Isolation: Director CANNOT view, delete, or overwrite HR's session!
+        assert client.get("/api/v1/analytics/custom/ai-sessions", headers=dir_hdr).json()["sessions"] == []
+        assert client.get(f"/api/v1/analytics/custom/ai-sessions/{sid_hr}", headers=dir_hdr).status_code == 404
+        assert client.delete(f"/api/v1/analytics/custom/ai-sessions/{sid_hr}", headers=dir_hdr).status_code == 404
+
+        r_dir = client.post(
+            "/api/v1/analytics/custom/ai-draft-chart",
+            headers=dir_hdr,
+            json={"prompt": "Show average final percentage by department", "session_id": sid_hr},
+        )
+        assert r_dir.status_code == 200
+        assert r_dir.json()["session_id"] != sid_hr
+
+        # HR's session remains completely untouched
+        assert len(client.get(f"/api/v1/analytics/custom/ai-sessions/{sid_hr}", headers=hr_hdr).json()["messages"]) == 4
+
+        # 4. HR deletes own session
+        assert client.delete(f"/api/v1/analytics/custom/ai-sessions/{sid_hr}", headers=hr_hdr).status_code == 200
+        assert client.get(f"/api/v1/analytics/custom/ai-sessions/{sid_hr}", headers=hr_hdr).status_code == 404
+    finally:
+        llm_client.reset_llm_probe_cache()
+        reset_llm_rate_limits()
+        app.dependency_overrides.clear()
+        engine.dispose()

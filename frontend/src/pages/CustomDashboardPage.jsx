@@ -23,7 +23,7 @@ export default function CustomDashboardPage() {
   const [editingWidget, setEditingWidget] = useState(null)
   const [initialTemplate, setInitialTemplate] = useState(null)
 
-  // AI Chart Co-Pilot state (Local LLM VM + Zero-Persistence Session BYOK)
+  // AI Chart Co-Pilot state (Local LLM VM + Zero-Persistence Session BYOK + Per-User Cross-Device Sync)
   const [llmStatus, setLlmStatus] = useState(null)
   const [aiPrompt, setAiPrompt] = useState('')
   const [aiLoading, setAiLoading] = useState(false)
@@ -31,6 +31,9 @@ export default function CustomDashboardPage() {
   const [aiMessages, setAiMessages] = useState([])
   const [aiDraft, setAiDraft] = useState(null)
   const [aiChatExpanded, setAiChatExpanded] = useState(false)
+  const [savedAiSessions, setSavedAiSessions] = useState([])
+  const [activeAiSessionId, setActiveAiSessionId] = useState('')
+  const [loadingAiSession, setLoadingAiSession] = useState(false)
   const aiChatEndRef = useRef(null)
 
   // Session-only BYOK drawer state (stored ONLY in sessionStorage; cleared on tab close/logout)
@@ -54,15 +57,19 @@ export default function CustomDashboardPage() {
     setLoading(true)
     setError('')
     try {
-      const [metaRes, widRes, llmRes] = await Promise.all([
+      const [metaRes, widRes, llmRes, sessRes] = await Promise.all([
         customAnalyticsApi.getMetadata(),
         customAnalyticsApi.listWidgets(yr),
         customAnalyticsApi.getLlmStatus().catch(() => null),
+        customAnalyticsApi.listAiSessions().catch(() => null),
       ])
       setMetadata(metaRes)
       setWidgets(widRes.widgets || [])
       setAccessScope(widRes.access_scope || metaRes.access_scope || null)
       if (llmRes) setLlmStatus(llmRes)
+      if (sessRes && Array.isArray(sessRes.sessions)) {
+        setSavedAiSessions(sessRes.sessions)
+      }
     } catch (err) {
       setError(err.message || 'Unable to load Custom Dashboard.')
     } finally {
@@ -215,7 +222,48 @@ export default function CustomDashboardPage() {
     saveAnalyticsByokSession(null)
   }
 
+  async function refreshSavedAiSessions() {
+    try {
+      const res = await customAnalyticsApi.listAiSessions()
+      if (Array.isArray(res?.sessions)) setSavedAiSessions(res.sessions)
+    } catch {}
+  }
+
+  async function handleSelectAiSession(sessionId) {
+    if (!sessionId) {
+      handleResetAiChat()
+      return
+    }
+    setLoadingAiSession(true)
+    setAiError('')
+    try {
+      const data = await customAnalyticsApi.getAiSession(sessionId)
+      setActiveAiSessionId(data.id || sessionId)
+      setAiMessages(Array.isArray(data.messages) ? data.messages : [])
+      setAiDraft(data.latest_result || null)
+      setAiChatExpanded(true)
+      setAiPrompt('')
+    } catch (err) {
+      setAiError(err.message || DEFAULT_AI_ERROR)
+    } finally {
+      setLoadingAiSession(false)
+    }
+  }
+
+  async function handleDeleteActiveAiSession() {
+    if (!activeAiSessionId) return
+    setAiError('')
+    try {
+      await customAnalyticsApi.deleteAiSession(activeAiSessionId)
+      handleResetAiChat()
+      await refreshSavedAiSessions()
+    } catch (err) {
+      setAiError(err.message || DEFAULT_AI_ERROR)
+    }
+  }
+
   function handleResetAiChat() {
+    setActiveAiSessionId('')
     setAiMessages([])
     setAiDraft(null)
     setAiPrompt('')
@@ -255,11 +303,17 @@ export default function CustomDashboardPage() {
           layout_width: aiDraft.layout_width,
           spec: aiDraft.spec,
         } : null,
+        sessionId: activeAiSessionId || null,
         forceGenerate,
         byok: byokReady
           ? { provider: byokProvider, apiKey: byokKey.trim(), model: byokModel.trim() }
           : null,
       })
+
+      if (res?.session_id) {
+        setActiveAiSessionId(res.session_id)
+        refreshSavedAiSessions()
+      }
 
       setAiDraft((prev) => ({
         ...res,
@@ -460,6 +514,42 @@ export default function CustomDashboardPage() {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {savedAiSessions.length > 0 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                <select
+                  aria-label="Resume saved Chart Co-Pilot chat"
+                  value={activeAiSessionId}
+                  disabled={loadingAiSession}
+                  onChange={(e) => handleSelectAiSession(e.target.value)}
+                  style={{
+                    maxWidth: 220, padding: '4px 9px', borderRadius: 8, fontSize: 11,
+                    background: 'var(--bg-2)', border: '1px solid rgba(129,140,248,0.42)',
+                    color: 'var(--text-1)', outline: 'none',
+                  }}
+                >
+                  <option value="">+ New Chat ({savedAiSessions.length} synced)</option>
+                  {savedAiSessions.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      ☁ {s.title.length > 30 ? `${s.title.slice(0, 30)}…` : s.title} ({s.turn_count}t)
+                    </option>
+                  ))}
+                </select>
+                {activeAiSessionId && (
+                  <button
+                    type="button"
+                    title="Delete this saved chat"
+                    onClick={handleDeleteActiveAiSession}
+                    style={{
+                      padding: '4px 7px', borderRadius: 8, fontSize: 11, fontWeight: 700,
+                      background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.35)',
+                      color: '#fca5a5', cursor: 'pointer',
+                    }}
+                  >
+                    🗑
+                  </button>
+                )}
+              </div>
+            )}
             {!llmAvailable && byokAllowed && (
               <button
                 type="button"

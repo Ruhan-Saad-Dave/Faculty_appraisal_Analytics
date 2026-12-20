@@ -157,6 +157,28 @@ export const customAnalyticsApi = {
     return handleJson(res, DEFAULT_AI_ERROR)
   },
 
+  async listAiSessions() {
+    const res = await fetch(`${API_BASE_URL}/api/v1/analytics/custom/ai-sessions`, {
+      headers: authHeaders(),
+    })
+    return handleJson(res, 'Failed to load saved AI chats')
+  },
+
+  async getAiSession(sessionId) {
+    const res = await fetch(`${API_BASE_URL}/api/v1/analytics/custom/ai-sessions/${encodeURIComponent(sessionId)}`, {
+      headers: authHeaders(),
+    })
+    return handleJson(res, 'Failed to resume saved AI chat')
+  },
+
+  async deleteAiSession(sessionId) {
+    const res = await fetch(`${API_BASE_URL}/api/v1/analytics/custom/ai-sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+      headers: authHeaders(),
+    })
+    return handleJson(res, 'Failed to delete saved AI chat')
+  },
+
   async aiDraftChart(input) {
     // Support both legacy bare string `aiDraftChart(prompt)` and conversational object
     const opts = typeof input === 'string' ? { prompt: input } : (input || {})
@@ -164,6 +186,7 @@ export const customAnalyticsApi = {
       prompt = '',
       conversationHistory = [],
       currentDraft = null,
+      sessionId = null,
       forceGenerate = false,
       byok = null,
     } = opts
@@ -182,6 +205,7 @@ export const customAnalyticsApi = {
         prompt,
         conversation_history: conversationHistory,
         current_draft: currentDraft,
+        session_id: sessionId || undefined,
         force_generate: Boolean(forceGenerate),
       }),
     })

@@ -7,6 +7,12 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import require_analytics_role
 from app.core.audit_logger import log_analytics_llm_event
+from app.core.copilot_sessions import (
+    delete_user_session,
+    get_user_session,
+    list_user_sessions,
+    save_turn_to_session,
+)
 from app.core.llm_client import (
     LlmUnavailableError,
     UNAVAILABLE_USER_MESSAGE,
@@ -681,7 +687,7 @@ def ai_draft_custom_chart(
         },
     )
 
-    return {
+    response_payload = {
         "status": copilot.status,
         "assistant_message": copilot.assistant_message,
         "clarifying_questions": copilot.clarifying_questions,
@@ -694,3 +700,75 @@ def ai_draft_custom_chart(
         "source_mode": source_mode,
         "warnings": warnings,
     }
+
+    # Persist turn to the caller's private cross-device session (zero live PII rows, zero BYOK keys)
+    saved_session_id = (payload.session_id or "").strip() or None
+    if copilot.status != "out_of_domain":
+        try:
+            saved_session_id = save_turn_to_session(
+                db,
+                owner_email=actor_email,
+                session_id=payload.session_id,
+                user_prompt=clean_prompt,
+                prior_history=history,
+                assistant_response=response_payload,
+            )
+        except Exception:
+            try:
+                db.rollback()
+            except Exception:
+                pass
+
+    response_payload["session_id"] = saved_session_id
+    return response_payload
+
+
+@router.get("/ai-sessions")
+def list_analytics_ai_sessions(
+    user: dict = Depends(require_analytics_role),
+    db: Session = Depends(get_db),
+):
+    """List the current user's private Analytics Chart Co-Pilot sessions (strictly owner-scoped)."""
+    actor_email = user.get("email") or ""
+    return {"sessions": list_user_sessions(db, actor_email)}
+
+
+@router.get("/ai-sessions/{session_id}")
+def get_analytics_ai_session(
+    session_id: str,
+    user: dict = Depends(require_analytics_role),
+    db: Session = Depends(get_db),
+):
+    """Resume a saved Analytics Chart Co-Pilot session and freshly re-execute its chart preview inside the user's live scope."""
+    actor_email = user.get("email") or ""
+    session_data = get_user_session(db, actor_email, session_id)
+    if not session_data:
+        raise HTTPException(status_code=404, detail="Chat session not found.")
+
+    latest = session_data.get("latest_result")
+    if isinstance(latest, dict) and isinstance(latest.get("spec"), dict):
+        try:
+            spec_obj = CustomChartSpec.model_validate(latest["spec"])
+            repo = CustomAnalyticsRepository(db)
+            latest["preview"] = repo.execute_spec(spec_obj, user)
+        except HTTPException:
+            # If user's scope changed since the session was saved, omit preview rather than leaking data
+            latest["preview"] = None
+        except Exception:
+            latest["preview"] = None
+
+    return session_data
+
+
+@router.delete("/ai-sessions/{session_id}")
+def delete_analytics_ai_session(
+    session_id: str,
+    user: dict = Depends(require_analytics_role),
+    db: Session = Depends(get_db),
+):
+    """Delete a private Analytics Chart Co-Pilot session owned by the current user (404 otherwise)."""
+    actor_email = user.get("email") or ""
+    deleted = delete_user_session(db, actor_email, session_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Chat session not found.")
+    return {"deleted": True, "id": session_id.strip()}

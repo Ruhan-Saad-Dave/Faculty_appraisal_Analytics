@@ -126,7 +126,8 @@ Every saved or AI-generated chart is stored and validated as a declarative JSON 
 | `POST` | `/api/v1/analytics/custom/export-csv` | Formula-injection-safe CSV export of any chart |
 | `GET` | `/api/v1/analytics/custom/llm-status` | Secret-free Local LLM VM availability & BYOK allowlist status |
 | `POST` | `/api/v1/analytics/custom/verify-byok` | Ephemeral session BYOK key verification (allowlisted providers only, zero persistence) |
-| `POST` | `/api/v1/analytics/custom/ai-draft-chart` | Conversational Chart Co-Pilot (`needs_clarification` / `ready` / `out_of_domain`) → Blueprint Overview + live scoped preview |
+| `POST` | `/api/v1/analytics/custom/ai-draft-chart` | Conversational Chart Co-Pilot (`needs_clarification` / `ready` / `out_of_domain`) → Blueprint Overview + live scoped preview + auto-saved per-user session |
+| `GET` / `DELETE` | `/api/v1/analytics/custom/ai-sessions[/{id}]` | List, resume (with live scope-checked chart re-hydration), or delete the caller's private cross-device Chart Co-Pilot sessions (`owner_email` isolated) |
 
 ---
 

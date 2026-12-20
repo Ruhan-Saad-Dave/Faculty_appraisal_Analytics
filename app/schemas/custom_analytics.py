@@ -235,6 +235,7 @@ class AiChartPromptRequest(BaseModel):
     prompt: str = Field(..., min_length=2, max_length=1200)
     conversation_history: List[AiConversationTurn] = Field(default_factory=list, max_length=10)
     current_draft: Optional[dict] = None
+    session_id: Optional[str] = Field(default=None, max_length=64)
     force_generate: bool = False
 
     @field_validator("prompt")
