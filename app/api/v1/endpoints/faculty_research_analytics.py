@@ -90,6 +90,7 @@ def query_filters(
         req_dept = forced_department
 
     return {
+        "_scope": user.get("analytics_scope") or "all",
         "academic_year": clean_filter(academic_year),
         "school": req_school,
         "department": req_dept,
@@ -291,8 +292,8 @@ def duplicates(filters: dict[str, Any] = Depends(query_filters), _: dict = Depen
 
 
 @router.get("/filters")
-def filters(_: dict = Depends(require_analytics_role), service: FacultyResearchAnalyticsService = Depends(get_faculty_research_analytics_service)):
-    return service.filters()
+def filters(user: dict = Depends(require_analytics_role), service: FacultyResearchAnalyticsService = Depends(get_faculty_research_analytics_service)):
+    return service.filters(user)
 
 
 @router.get("/export")

@@ -1288,12 +1288,95 @@ class FacultyResearchAnalyticsRepository:
             insights_list.append(f"External funded projects account for {share:.1f}% of sanctioned research funding.")
         return insights_list
 
-    def filters(self) -> dict[str, Any]:
-        """Available filter options cached for 300s with MV acceleration."""
-        cache_key = "analytics:filter_options"
+    def filters(self, user: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Available filter options cached for 300s per confidentiality scope (strictly zero cross-school leaks)."""
+        allowed_schools = user.get("allowed_schools") if isinstance(user, dict) else None
+        forced_department = user.get("forced_department") if isinstance(user, dict) else None
+        scope_tag = (user.get("analytics_scope") or "all") if isinstance(user, dict) else "all"
+
+        scope_filter = {"_scope": scope_tag}
+        if allowed_schools is not None:
+            scope_filter["allowed_schools"] = allowed_schools
+        if forced_department:
+            scope_filter["department"] = forced_department
+
+        cache_key = build_cache_key("filter_options", scope_filter)
         is_hit, cached_val = get_cache(cache_key)
         if is_hit and cached_val:
             return cached_val
+
+        # Scoped users (division / school / department) get filter lists strictly bounded to their allowed scope
+        if allowed_schools is not None or forced_department:
+            from app.utils.entity_resolution import (
+                normalize_designation,
+                normalize_funding_agency,
+                normalize_journal_indexing,
+                normalize_patent_status,
+                normalize_project_status,
+            )
+            allowed_lower = {str(s).strip().lower() for s in (allowed_schools or []) if s}
+            forced_dept_lower = str(forced_department).strip().lower() if forced_department else None
+
+            scoped_schools: set[str] = set()
+            scoped_depts: set[str] = set()
+            scoped_designations: set[str] = set()
+            scoped_emails: set[str] = set()
+
+            fp_cols = set(self._get_table_columns("faculty_profiles"))
+            if fp_cols:
+                rows = self.db.execute(text('SELECT email, school, department, designation FROM "faculty_profiles"')).fetchall()
+                for em, sc, dep, desig in rows:
+                    sc_str = str(sc or "").strip()
+                    dep_str = str(dep or "").strip()
+                    if allowed_schools is not None and sc_str.lower() not in allowed_lower:
+                        continue
+                    if forced_dept_lower and dep_str.lower() != forced_dept_lower:
+                        continue
+                    if sc_str:
+                        scoped_schools.add(sc_str)
+                    if dep_str:
+                        scoped_depts.add(dep_str)
+                    if desig:
+                        scoped_designations.add(normalize_designation(desig))
+                    if em:
+                        scoped_emails.add(str(em).strip().lower())
+
+            if not scoped_schools and allowed_schools:
+                scoped_schools = {str(s).strip() for s in allowed_schools if s}
+            if forced_department and not scoped_depts:
+                scoped_depts = {str(forced_department).strip()}
+
+            # Only show funding agencies from projects belonging to faculty within this caller's scope
+            scoped_agencies: set[str] = set()
+            rp_cols = set(self._get_table_columns("research_projects"))
+            if rp_cols and scoped_emails:
+                em_col = "faculty_email" if "faculty_email" in rp_cols else ("email" if "email" in rp_cols else None)
+                ag_col = "agency" if "agency" in rp_cols else ("funding_agency" if "funding_agency" in rp_cols else None)
+                if em_col and ag_col:
+                    for em, ag in self.db.execute(text(f'SELECT "{em_col}", "{ag_col}" FROM "research_projects"')).fetchall():
+                        if em and str(em).strip().lower() in scoped_emails and ag:
+                            scoped_agencies.add(normalize_funding_agency(ag))
+
+            all_years = sorted(
+                set(self._distinct("appraisal_config", "academic_year"))
+                | set(self._distinct("declarations", "academic_year"))
+                | set(self._distinct("appraisal_snapshots", "academic_year"))
+                | set(self._distinct("journal_publications", "academic_year"))
+                | set(self._distinct("faculty_profiles", "academic_year")),
+                reverse=True,
+            )
+            options = {
+                "academic_years": all_years,
+                "schools": sorted(scoped_schools),
+                "departments": sorted(scoped_depts),
+                "designations": sorted(scoped_designations),
+                "indexing": sorted({normalize_journal_indexing(v) for v in self._distinct("journal_publications", "indexing") if v}),
+                "patent_statuses": sorted({normalize_patent_status(v) for v in self._distinct("patents", "patent_status") if v}),
+                "project_statuses": sorted({normalize_project_status(v) for v in self._distinct("research_projects", "project_status") if v}),
+                "funding_agencies": sorted(scoped_agencies),
+            }
+            set_cache(cache_key, options, ttl_seconds=300)
+            return options
 
         try:
             mv_options = self.db.execute(text("""

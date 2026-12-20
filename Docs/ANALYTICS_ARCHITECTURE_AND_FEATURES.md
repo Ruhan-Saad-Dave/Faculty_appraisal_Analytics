@@ -152,6 +152,10 @@ Implemented in `app/utils/entity_resolution.py` and applied consistently across 
 - **Publisher, Agency, Patent Status & Designation Normalization:** Canonicalizes publishers (e.g., `Springer Nature`, `Elsevier`, `IEEE`, `Taylor & Francis`, `Wiley`), patent statuses (`Granted`, `Published`, `Filed / Under Review`), academic designations, and school-level department labels (`SoCSEA (School-level)` instead of `SoCSEA (No department)`).
 - **Effective Grand Max & Year Union:** Computes dynamic `effectiveGrandMax` per faculty record (preventing false score-band cliffs across standard vs. creative vs. dynamic forms) and unions `academic_years` across teaching, non-teaching, and snapshot tables.
 - **DB-Outage Hardening (`app/core/security.py`):** If PostgreSQL is unreachable, authentication fails closed with **`HTTP 503`** instead of falling back to an unverified JWT-only identity.
+- **Cache Confidentiality & Anti-Leak Guardrails (`app/core/cache.py`, `app/main.py`):**
+  - Every `/api/*` response sends `Cache-Control: no-store, no-cache, must-revalidate, private`, `Pragma: no-cache`, and `Vary: Authorization` so shared proxies and browsers never cache confidential Analytics data.
+  - Server-side cache keys are deterministically partitioned by caller scope (`_scope`, sorted `allowed_schools`, `department`), return isolated deep copies on hits, and refuse confidential/PII prefixes (`dossier`, `faculty_detail`, `review`, `remark`, `byok`, `audit`).
+  - `GET /api/v1/analytics/research/filters` is strictly scoped & cached per caller scope so Directors/HODs only see their own school/department filter options.
 
 ---
 

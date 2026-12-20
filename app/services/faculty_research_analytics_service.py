@@ -68,5 +68,5 @@ class FacultyResearchAnalyticsService:
     def duplicates(self, filters: dict[str, Any]) -> dict[str, Any]:
         return self.repository.duplicates(filters)
 
-    def filters(self) -> dict[str, Any]:
-        return self.repository.filters()
+    def filters(self, user: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self.repository.filters(user)

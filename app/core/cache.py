@@ -1,3 +1,4 @@
+import copy
 import json
 import logging
 import os
@@ -8,6 +9,21 @@ from typing import Any, Optional, Tuple
 from app.core.config import get_settings
 
 logger = logging.getLogger("analytics.cache")
+
+# Confidentiality Guardrail: NEVER allow caching individual PII, dossiers, reviews, or credentials!
+_FORBIDDEN_CACHE_TOKENS = (
+    "dossier",
+    "faculty_detail",
+    "review",
+    "remark",
+    "password",
+    "token",
+    "secret",
+    "byok",
+    "audit",
+    "activity_log",
+    "copilot",
+)
 
 _cache_store: dict[str, Tuple[Any, float]] = {}
 _cache_lock = threading.RLock()
@@ -46,20 +62,40 @@ def _get_redis():
     return _redis_client
 
 
+def _assert_safe_cache_key(key_or_prefix: str) -> None:
+    low = (key_or_prefix or "").strip().lower()
+    for tok in _FORBIDDEN_CACHE_TOKENS:
+        if tok in low:
+            raise ValueError(
+                f"Refusing to cache confidential/PII key '{key_or_prefix}' (matched forbidden token '{tok}')."
+            )
+
+
 def build_cache_key(prefix: str, filters: dict[str, Any]) -> str:
-    """Generate deterministic cache key based on route prefix and sorted filter parameters."""
+    """
+    Generate deterministic, scope-isolated cache key based on route prefix and sorted filter parameters.
+    Refuses confidential/PII prefixes and sorts list/set values (e.g., `allowed_schools`) so
+    different roles/scopes NEVER collide on the same cache bucket.
+    """
+    _assert_safe_cache_key(prefix)
     normalized_parts = []
     if filters:
         for k in sorted(filters.keys()):
             val = filters[k]
-            if val is not None and str(val).strip() != "":
+            if val is None:
+                continue
+            if isinstance(val, (list, tuple, set)):
+                cleaned_items = sorted({str(x).strip().lower() for x in val if x is not None and str(x).strip()})
+                if cleaned_items:
+                    normalized_parts.append(f"{k}=[{','.join(cleaned_items)}]")
+            elif str(val).strip() != "":
                 normalized_parts.append(f"{k}={str(val).strip().lower()}")
     query_str = "&".join(normalized_parts) if normalized_parts else "all"
     return f"analytics:{prefix}:{query_str}"
 
 
 def get_cache(key: str) -> Tuple[bool, Any]:
-    """Retrieve value from cache. Returns (is_hit, data)."""
+    """Retrieve value from cache. Returns `(is_hit, deep_copy_data)` to prevent cross-request mutation."""
     # 1. Try Redis if available
     r = _get_redis()
     if r:
@@ -78,7 +114,7 @@ def get_cache(key: str) -> Tuple[bool, Any]:
             data, expire_time = _cache_store[key]
             if expire_time > now:
                 _cache_stats["hits"] += 1
-                return True, data
+                return True, copy.deepcopy(data)
             else:
                 # Expired
                 del _cache_store[key]
@@ -88,12 +124,14 @@ def get_cache(key: str) -> Tuple[bool, Any]:
 
 
 def set_cache(key: str, data: Any, ttl_seconds: int = 60) -> None:
-    """Store value in cache with TTL."""
+    """Store value in cache with TTL after verifying key is non-confidential."""
+    _assert_safe_cache_key(key)
+    safe_copy = copy.deepcopy(data)
     # 1. Try Redis if available
     r = _get_redis()
     if r:
         try:
-            r.setex(key, ttl_seconds, json.dumps(data, default=str))
+            r.setex(key, ttl_seconds, json.dumps(safe_copy, default=str))
         except Exception as e:
             logger.warning("Redis write error for key %s: %s", key, e)
 
@@ -101,7 +139,7 @@ def set_cache(key: str, data: Any, ttl_seconds: int = 60) -> None:
     now = time.time()
     expire_time = now + ttl_seconds
     with _cache_lock:
-        _cache_store[key] = (data, expire_time)
+        _cache_store[key] = (safe_copy, expire_time)
         _cache_stats["keys_created"] += 1
 
 

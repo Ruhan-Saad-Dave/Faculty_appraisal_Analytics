@@ -2,7 +2,7 @@ import asyncio
 import logging
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
@@ -41,6 +41,20 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def enforce_confidential_no_store(request: Request, call_next):
+    """Prevent shared proxies, CDNs, or browser disk caches from storing confidential PBAS Analytics API data."""
+    response = await call_next(request)
+    if (request.url.path or "").startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+        existing_vary = response.headers.get("Vary", "")
+        if "authorization" not in existing_vary.lower():
+            response.headers["Vary"] = f"{existing_vary}, Authorization".strip(", ")
+    return response
+
 app.include_router(auth_router)
 app.include_router(hr_analytics_router)
 app.include_router(custom_analytics_router)
@@ -58,8 +72,8 @@ def prewarm_analytics_cache():
             db = SessionLocal()
             try:
                 repo = FacultyResearchAnalyticsRepository(db)
-                repo.dashboard_summary({}, refresh=True)
-                repo.filters()
+                repo.dashboard_summary({"_scope": "all"}, refresh=True)
+                repo.filters(None)
                 logger.info("[startup] Successfully pre-warmed dashboard & filters cache!")
             finally:
                 db.close()
