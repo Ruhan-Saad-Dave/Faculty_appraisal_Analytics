@@ -1,4 +1,37 @@
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || ''
+const ANALYTICS_BYOK_SESSION_KEY = 'pbas_analytics_llm_byok_session'
+const DEFAULT_AI_ERROR =
+  'Something went wrong while processing your AI request. Please try again or contact the administrator.'
+
+export function getSavedAnalyticsByokSession() {
+  try {
+    const raw = sessionStorage.getItem(ANALYTICS_BYOK_SESSION_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || !parsed.apiKey) return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+export function saveAnalyticsByokSession(session) {
+  try {
+    if (!session || !session.apiKey) {
+      sessionStorage.removeItem(ANALYTICS_BYOK_SESSION_KEY)
+      return
+    }
+    sessionStorage.setItem(
+      ANALYTICS_BYOK_SESSION_KEY,
+      JSON.stringify({
+        provider: session.provider || 'gemini',
+        apiKey: session.apiKey,
+        model: session.model || '',
+        verified: Boolean(session.verified),
+      }),
+    )
+  } catch {}
+}
 
 function authHeaders(extra = {}) {
   const token = localStorage.getItem('access_token') || localStorage.getItem('token') || ''
@@ -104,19 +137,54 @@ export const customAnalyticsApi = {
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   },
 
-  async getLlmStatus() {
-    const res = await fetch(`${API_BASE_URL}/api/v1/analytics/custom/llm-status`, {
+  async getLlmStatus(probe = true, force = false) {
+    const qs = `?probe=${probe ? 'true' : 'false'}${force ? '&force=true' : ''}`
+    const res = await fetch(`${API_BASE_URL}/api/v1/analytics/custom/llm-status${qs}`, {
       headers: authHeaders(),
     })
     return handleJson(res, 'Failed to check Local LLM status')
   },
 
-  async aiDraftChart(prompt) {
+  async verifyByok({ provider = 'gemini', apiKey = '', model = '' } = {}) {
+    const res = await fetch(`${API_BASE_URL}/api/v1/analytics/custom/verify-byok`, {
+      method: 'POST',
+      headers: authHeaders({
+        'X-LLM-BYOK-Provider': provider,
+        'X-LLM-BYOK-Key': apiKey,
+        ...(model ? { 'X-LLM-BYOK-Model': model } : {}),
+      }),
+    })
+    return handleJson(res, DEFAULT_AI_ERROR)
+  },
+
+  async aiDraftChart(input) {
+    // Support both legacy bare string `aiDraftChart(prompt)` and conversational object
+    const opts = typeof input === 'string' ? { prompt: input } : (input || {})
+    const {
+      prompt = '',
+      conversationHistory = [],
+      currentDraft = null,
+      forceGenerate = false,
+      byok = null,
+    } = opts
+
+    const extraHeaders = { 'Content-Type': 'application/json' }
+    if (byok && byok.apiKey) {
+      extraHeaders['X-LLM-BYOK-Provider'] = byok.provider || 'gemini'
+      extraHeaders['X-LLM-BYOK-Key'] = byok.apiKey
+      if (byok.model) extraHeaders['X-LLM-BYOK-Model'] = byok.model
+    }
+
     const res = await fetch(`${API_BASE_URL}/api/v1/analytics/custom/ai-draft-chart`, {
       method: 'POST',
-      headers: authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ prompt }),
+      headers: authHeaders(extraHeaders),
+      body: JSON.stringify({
+        prompt,
+        conversation_history: conversationHistory,
+        current_draft: currentDraft,
+        force_generate: Boolean(forceGenerate),
+      }),
     })
-    return handleJson(res, 'Failed to draft chart from prompt')
+    return handleJson(res, DEFAULT_AI_ERROR)
   },
 }

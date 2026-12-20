@@ -56,6 +56,9 @@ export const hrAnalyticsApi = {
     localStorage.removeItem('access_token')
     localStorage.removeItem('token')
     localStorage.removeItem('analytics_profile')
+    try {
+      sessionStorage.removeItem('pbas_analytics_llm_byok_session')
+    } catch {}
   },
 
   async getExecutiveReport(filters = {}) {

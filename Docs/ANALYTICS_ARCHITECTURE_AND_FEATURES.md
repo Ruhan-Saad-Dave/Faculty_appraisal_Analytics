@@ -124,17 +124,21 @@ Every saved or AI-generated chart is stored and validated as a declarative JSON 
 | `PUT` | `/api/v1/analytics/custom/widgets/reorder` | Persist card display order |
 | `DELETE` | `/api/v1/analytics/custom/widgets/{id}` | Delete a widget |
 | `POST` | `/api/v1/analytics/custom/export-csv` | Formula-injection-safe CSV export of any chart |
-| `GET` | `/api/v1/analytics/custom/llm-status` | Secret-free Local LLM VM configuration status |
-| `POST` | `/api/v1/analytics/custom/ai-draft-chart` | Natural-language prompt → validated `CustomChartSpec` + live scoped preview |
+| `GET` | `/api/v1/analytics/custom/llm-status` | Secret-free Local LLM VM availability & BYOK allowlist status |
+| `POST` | `/api/v1/analytics/custom/verify-byok` | Ephemeral session BYOK key verification (allowlisted providers only, zero persistence) |
+| `POST` | `/api/v1/analytics/custom/ai-draft-chart` | Conversational Chart Co-Pilot (`needs_clarification` / `ready` / `out_of_domain`) → Blueprint Overview + live scoped preview |
 
 ---
 
-## 5. Connecting a Local LLM VM ("Ask AI to Build a Chart")
+## 5. Conversational AI Chart Co-Pilot, Guardrails & Session BYOK
 
-See the complete server setup guide in `Faculty_appraisal/Docs/LOCAL_LLM_AND_AI_INTEGRATION_GUIDE.md`.
+See the complete server setup and 40-case eval guide in `Faculty_appraisal/Docs/LOCAL_LLM_AND_AI_INTEGRATION_GUIDE.md`.
 
-- **Live Availability Safety Gate (Default):** When `LLM_ENABLED=false` or the configured LLM VM is unreachable, `GET /api/v1/analytics/custom/llm-status` runs a cached `2.5s` reachability probe (`30s` TTL) and returns `"available": false`. `CustomDashboardPage.jsx` polls every `45s`, disables the AI prompt box/chips/button with `"AI features are not available right now."`, and `POST /api/v1/analytics/custom/ai-draft-chart` enforces `HTTP 503`.
-- **Automatic Recovery:** Once `LLM_ENABLED=true`, `LLM_PROVIDER`, `LLM_BASE_URL`, and `LLM_MODEL` point to a running LLM VM, background polling unlocks the AI prompt controls automatically without a frontend rebuild.
+- **Conversational Flow (`CustomDashboardPage.jsx`):** Supports up to 10 turns of refinement with a split-pane conversation thread, clickable clarifying questions, a Chart Blueprint Overview card, and live scope-enforced `CustomWidgetRenderer` preview before explicitly pinning or opening in Studio.
+- **Defense-in-Depth Guardrails (`app/core/llm_guardrails.py`):** Blocks prompt injection, jailbreaks, SQLi, XSS, and delimiter spoofing (`HTTP 400`), rejects cold off-topic prompts (`status: "out_of_domain"`), enforces a `15 req / 5 min` per-user rate limit (`HTTP 429`), and returns a sanitized default error message on unexpected failures.
+- **Zero-Persistence Session BYOK:** When the Local LLM VM is offline and `LLM_ALLOW_BYOK=true` (enabled on Staging, disabled by default in `ENVIRONMENT=production`), authorized users can test & connect a personal API key from allowlisted providers (`gemini`, `openai`, `groq`, `openrouter`) stored strictly in `sessionStorage` and wiped on tab close or logout.
+- **Shared Security Audit Logging (`app/core/audit_logger.py`):** Logs all Analytics AI usage, BYOK verifications, rate-limit events, and guardrail blocks into the shared `activity_logs` table (`ai_chart_copilot_turn`, `ai_byok_verified`, `ai_guardrail_blocked`, `ai_rate_limited`) with zero API keys or faculty PII stored.
+- **Live Availability Safety Gate (Default):** When `LLM_ENABLED=false` (and no BYOK key is supplied) or the configured LLM VM is unreachable, `GET /api/v1/analytics/custom/llm-status` returns `"available": false`, UI inputs disable with `"AI features are not available right now."`, and `POST /api/v1/analytics/custom/ai-draft-chart` enforces `HTTP 503`.
 - **Local Dev Testing:** Set `LLM_ALLOW_LOCAL_FALLBACK=true` locally to opt into the deterministic parser for unit tests/offline demos.
 
 ---

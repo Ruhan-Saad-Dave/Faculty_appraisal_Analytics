@@ -226,16 +226,30 @@ class CustomChartExportRequest(BaseModel):
     spec: CustomChartSpec
 
 
+class AiConversationTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=1200)
+
+
 class AiChartPromptRequest(BaseModel):
-    prompt: str = Field(..., min_length=3, max_length=600)
+    prompt: str = Field(..., min_length=2, max_length=1200)
+    conversation_history: List[AiConversationTurn] = Field(default_factory=list, max_length=10)
+    current_draft: Optional[dict] = None
+    force_generate: bool = False
 
     @field_validator("prompt")
     @classmethod
     def _clean_prompt(cls, v: str) -> str:
         clean = " ".join((v or "").split()).strip()
-        if len(clean) < 3:
-            raise ValueError("Please enter a prompt of at least 3 characters.")
+        if len(clean) < 2:
+            raise ValueError("Please enter a prompt of at least 2 characters.")
         return clean
+
+
+class AiChartOverview(BaseModel):
+    headline: str = Field(default="Proposed Analytics Chart", max_length=160)
+    summary: str = Field(default="", max_length=400)
+    highlights: List[str] = Field(default_factory=list, max_length=6)
 
 
 class AiChartDraftOutput(BaseModel):
@@ -243,4 +257,73 @@ class AiChartDraftOutput(BaseModel):
     description: str = Field(default="", max_length=400)
     layout_width: LayoutWidthType = "half"
     spec: CustomChartSpec
+
+
+class AiChartCopilotOutput(BaseModel):
+    status: Literal["needs_clarification", "ready", "out_of_domain"] = "ready"
+    assistant_message: str = Field(default="", max_length=1000)
+    clarifying_questions: List[str] = Field(default_factory=list, max_length=4)
+    overview: Optional[AiChartOverview] = None
+    title: Optional[str] = Field(default=None, max_length=160)
+    description: str = Field(default="", max_length=400)
+    layout_width: LayoutWidthType = "half"
+    spec: Optional[CustomChartSpec] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_legacy_or_shorthand(cls, data):
+        if not isinstance(data, dict):
+            return data
+        if data.get("out_of_domain") is True:
+            return {
+                "status": "out_of_domain",
+                "assistant_message": str(
+                    data.get("refusal_reason")
+                    or data.get("assistant_message")
+                    or "I can only help design, clarify, and build PBAS analytics charts and dashboards."
+                ),
+                "clarifying_questions": [],
+                "overview": None,
+                "spec": None,
+            }
+        # Support nested `draft` wrapper if a model emits it
+        if isinstance(data.get("draft"), dict) and "spec" not in data:
+            nested = data["draft"]
+            merged = dict(data)
+            merged.setdefault("title", nested.get("title"))
+            merged.setdefault("description", nested.get("description", ""))
+            merged.setdefault("layout_width", nested.get("layout_width", "half"))
+            merged["spec"] = nested.get("spec")
+            return merged
+        return data
+
+    @model_validator(mode="after")
+    def _validate_consistency(self):
+        if self.status == "ready" and self.spec is None:
+            raise ValueError("status='ready' requires a valid 'spec' object.")
+        if self.status == "out_of_domain":
+            self.spec = None
+            self.clarifying_questions = []
+            if not self.assistant_message.strip():
+                self.assistant_message = "I can only help design, clarify, and build PBAS analytics charts and dashboards."
+        if self.spec is not None:
+            if not (self.title or "").strip():
+                self.title = f"{self.spec.metric.replace('_', ' ').title()} by {self.spec.group_by.replace('_', ' ').title()}"
+            if self.overview is None:
+                self.overview = AiChartOverview(
+                    headline=self.title,
+                    summary=self.description or f"{self.spec.chart_type.replace('_', ' ').title()} chart from {self.spec.dataset.replace('_', ' ')}.",
+                    highlights=[
+                        f"Dataset: {self.spec.dataset}",
+                        f"Visual: {self.spec.chart_type}",
+                        f"Grouped by: {self.spec.group_by}",
+                        f"Metric: {self.spec.metric}",
+                    ],
+                )
+        if not self.assistant_message.strip():
+            if self.status == "needs_clarification":
+                self.assistant_message = "Here is a short overview of the chart I suggest. Answer any of the questions below to refine it before pinning."
+            else:
+                self.assistant_message = "Here is your live chart preview. You can keep refining it in this chat or pin it to your dashboard."
+        return self
 
