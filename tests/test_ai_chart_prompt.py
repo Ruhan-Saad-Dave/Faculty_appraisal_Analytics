@@ -433,6 +433,7 @@ def test_analytics_copilot_guardrails_multiturn_byok_audit_and_friendly_errors(t
         assert r_rl.status_code == 429
     finally:
         llm_client.reset_llm_probe_cache()
+        llm_client.reset_llm_reliability_state()
         reset_llm_rate_limits()
         app.dependency_overrides.clear()
         engine.dispose()
@@ -521,6 +522,72 @@ def test_analytics_ai_sessions_cross_device_sync_and_multi_user_isolation(tmp_pa
         assert client.get(f"/api/v1/analytics/custom/ai-sessions/{sid_hr}", headers=hr_hdr).status_code == 404
     finally:
         llm_client.reset_llm_probe_cache()
+        llm_client.reset_llm_reliability_state()
         reset_llm_rate_limits()
         app.dependency_overrides.clear()
         engine.dispose()
+
+
+def test_analytics_llm_circuit_breaker_transient_retry_and_telemetry(monkeypatch):
+    """Verify Analytics sync Circuit Breaker (CLOSED -> OPEN -> HALF_OPEN -> CLOSED), transient retry & telemetry."""
+    import time
+    import httpx
+    import pytest
+    from pydantic import BaseModel
+    from app.core import llm_client
+
+    class _Out(BaseModel):
+        ok: bool
+
+    monkeypatch.setenv("LLM_ENABLED", "true")
+    monkeypatch.setenv("LLM_PROVIDER", "openai_compatible")
+    monkeypatch.setenv("LLM_BASE_URL", "http://10.99.0.10:11434/v1")
+    monkeypatch.setenv("LLM_MODEL", "qwen2.5:14b")
+    monkeypatch.setenv("LLM_CIRCUIT_FAILURE_THRESHOLD", "2")
+    monkeypatch.setenv("LLM_CIRCUIT_COOLDOWN_SECONDS", "1.0")
+
+    llm_client.reset_llm_probe_cache()
+    llm_client.reset_llm_reliability_state()
+
+    try:
+        # 1. Transient ConnectError recovers on automatic retry
+        calls = {"n": 0}
+
+        def _flaky_sync(cfg, s, u):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise httpx.ConnectError("blip")
+            return '{"ok": true}'
+
+        monkeypatch.setattr(llm_client, "call_llm_raw_sync", _flaky_sync)
+        res, _, _ = llm_client.generate_structured_json_sync("s", "u", _Out, lambda: {"ok": False})
+        assert res.ok is True
+        assert llm_client.get_llm_telemetry()["transient_retry_count"] == 1
+
+        # 2. Repeated failures open circuit -> fail fast without hitting upstream
+        down_calls = {"n": 0}
+
+        def _down_sync(cfg, s, u):
+            down_calls["n"] += 1
+            raise httpx.ConnectError("down")
+
+        monkeypatch.setattr(llm_client, "call_llm_raw_sync", _down_sync)
+        for _ in range(2):
+            with pytest.raises(llm_client.LlmUnavailableError):
+                llm_client.generate_structured_json_sync("s", "u", _Out, lambda: {"ok": False})
+
+        assert llm_client.get_llm_telemetry()["circuit_state"] == "open"
+        before = down_calls["n"]
+        with pytest.raises(llm_client.LlmUnavailableError):
+            llm_client.generate_structured_json_sync("s", "u", _Out, lambda: {"ok": False})
+        assert down_calls["n"] == before
+
+        # 3. After cooldown, half-open probe succeeds and closes circuit
+        time.sleep(1.05)
+        monkeypatch.setattr(llm_client, "call_llm_raw_sync", lambda cfg, s, u: '{"ok": true}')
+        res2, _, _ = llm_client.generate_structured_json_sync("s", "u", _Out, lambda: {"ok": False})
+        assert res2.ok is True
+        assert llm_client.get_llm_telemetry()["circuit_state"] == "closed"
+    finally:
+        llm_client.reset_llm_probe_cache()
+        llm_client.reset_llm_reliability_state()
