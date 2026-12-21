@@ -15,7 +15,7 @@ from app.core.constants import (
     YEAR_COLUMNS,
 )
 from app.models.schema_reflector import SchemaReflector
-from app.utils.deduplication import get_journal_dedupe_key, group_records_by_key
+from app.utils.deduplication import get_journal_dedupe_key, group_records_by_key, load_verified_doi_map
 from app.utils.entity_resolution import is_indexed_journal, normalize_journal_indexing
 
 
@@ -293,7 +293,10 @@ class JournalsAnalyticsRepository:
         duplicate_title_count = sum(1 for t, count in title_counts.items() if count > 1)
         same_title_multiple_faculty_count = sum(1 for t, fac_set in title_faculty_map.items() if len(fac_set) > 1)
 
-        _, dedupe_metrics = group_records_by_key(joined_rows, get_journal_dedupe_key, "publication")
+        verified_dois = load_verified_doi_map(self.db)
+        _, dedupe_metrics = group_records_by_key(
+            joined_rows, get_journal_dedupe_key, "publication", verified_dois=verified_dois
+        )
 
         return {
             "total_valid_journal_publications": total_valid_journal_publications,
@@ -667,7 +670,10 @@ class JournalsAnalyticsRepository:
         joined_rows = self._get_filtered_joined_rows(filters)
 
         view = (filters.get("view") or "grouped").lower().strip()
-        grouped_items, dedupe_metrics = group_records_by_key(joined_rows, get_journal_dedupe_key, "publication")
+        verified_dois = load_verified_doi_map(self.db)
+        grouped_items, dedupe_metrics = group_records_by_key(
+            joined_rows, get_journal_dedupe_key, "publication", verified_dois=verified_dois
+        )
 
         if view == "raw":
             target_items = joined_rows

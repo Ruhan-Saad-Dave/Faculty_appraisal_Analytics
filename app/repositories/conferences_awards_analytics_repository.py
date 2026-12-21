@@ -14,6 +14,7 @@ from app.core.constants import (
     YEAR_COLUMNS,
 )
 from app.models.schema_reflector import SchemaReflector
+from app.utils.deduplication import get_conference_dedupe_key, group_records_by_key
 from app.utils.entity_resolution import (
     normalize_conference_type,
     normalize_event_level,
@@ -505,8 +506,12 @@ class ConferencesAwardsAnalyticsRepository:
                         if fname not in fac_awards_after_research:
                             fac_awards_after_research.append(fname)
 
+        _, conf_dedupe_metrics = group_records_by_key(conf_records, get_conference_dedupe_key, "conference")
+
         summary = {
             "total_conferences": total_conferences,
+            "total_distinct_conferences": conf_dedupe_metrics["total_distinct_conferences"],
+            "co_authored_conference_groups": conf_dedupe_metrics["co_authored_groups_count"],
             "conference_participating_faculty": conf_part_fac,
             "conference_participation_rate": conf_part_rate,
             "total_awards": total_awards,

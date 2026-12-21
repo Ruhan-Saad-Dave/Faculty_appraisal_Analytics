@@ -25,6 +25,7 @@ from app.utils.deduplication import (
     get_patent_dedupe_key,
     get_project_dedupe_key,
     group_records_by_key,
+    load_verified_doi_map,
 )
 
 logger = logging.getLogger("analytics.repository")
@@ -987,7 +988,10 @@ class FacultyResearchAnalyticsRepository:
             else:
                 key_fn, cat_name = lambda r: str(r.get("id") or ""), table
 
-            grouped_items, dedupe_metrics = group_records_by_key(raw_rows, key_fn, cat_name)
+            verified_dois = load_verified_doi_map(self.db) if cat_name in ("publication", "book") else None
+            grouped_items, dedupe_metrics = group_records_by_key(
+                raw_rows, key_fn, cat_name, verified_dois=verified_dois
+            )
 
             view = str(filters.get("view") or "grouped").lower().strip()
             if view == "raw":
@@ -1076,7 +1080,10 @@ class FacultyResearchAnalyticsRepository:
                     WHERE fp.is_active = TRUE AND {valid_clause} {where}
                 """)
                 raw_rows = [dict(r) for r in self.db.execute(sql, params).mappings()]
-                grouped_items, dedupe_metrics = group_records_by_key(raw_rows, key_fn, cat_name)
+                verified_dois = load_verified_doi_map(self.db) if cat_name in ("publication", "book") else None
+                grouped_items, dedupe_metrics = group_records_by_key(
+                    raw_rows, key_fn, cat_name, verified_dois=verified_dois
+                )
                 
                 dup_groups = [item for item in grouped_items if item.get("is_duplicate_group")]
                 dup_recs_count = sum(item.get("record_count", 1) for item in dup_groups)

@@ -18,6 +18,7 @@ from app.core.constants import (
     YEAR_COLUMNS,
 )
 from app.models.schema_reflector import SchemaReflector
+from app.utils.deduplication import get_project_dedupe_key, group_records_by_key
 from app.utils.entity_resolution import (
     build_fuzzy_entity_map,
     normalize_funding_agency,
@@ -378,13 +379,23 @@ class ProjectsFundingAnalyticsRepository:
         all_projects = self._get_all_projects(filters)
         proposals = self._get_filtered_proposals(filters)
 
-        funded_project_count = len(all_projects)
-        proposal_count = len(proposals)
+        # Deduplicate joint PI / Co-PI projects & proposals so institutional funding
+        # and distinct grant counts are never inflated, while individual faculty credit
+        # counts below still honor every participating PI and Co-PI.
+        deduped_projects, proj_dedupe_metrics = group_records_by_key(
+            all_projects, get_project_dedupe_key, "project"
+        )
+        deduped_proposals, _ = group_records_by_key(
+            proposals, get_project_dedupe_key, "proposal"
+        )
 
-        total_sanctioned_funding = round(sum(r["amount"] for r in all_projects), 2)
-        total_proposed_funding = round(sum(r["amount"] for r in proposals), 2)
+        funded_project_count = len(deduped_projects)
+        proposal_count = len(deduped_proposals)
 
-        external_funding = round(sum(r["amount"] for r in all_projects if r.get("is_external")), 2)
+        total_sanctioned_funding = round(sum(r["amount"] for r in deduped_projects), 2)
+        total_proposed_funding = round(sum(r["amount"] for r in deduped_proposals), 2)
+
+        external_funding = round(sum(r["amount"] for r in deduped_projects if r.get("is_external")), 2)
 
         avg_project_amount = round(total_sanctioned_funding / funded_project_count, 2) if funded_project_count > 0 else 0.0
         avg_proposal_amount = round(total_proposed_funding / proposal_count, 2) if proposal_count > 0 else 0.0
@@ -401,8 +412,8 @@ class ProjectsFundingAnalyticsRepository:
         pi_emails = {r["faculty_email"] for r in all_projects if r.get("normalized_role") == "Principal Investigator" and r.get("faculty_email")}
         principal_investigator_count = len(pi_emails)
 
-        ongoing_projects = sum(1 for r in all_projects if r.get("normalized_status") in ("Ongoing", "Sanctioned"))
-        completed_projects = sum(1 for r in all_projects if r.get("normalized_status") == "Completed")
+        ongoing_projects = sum(1 for r in deduped_projects if r.get("normalized_status") in ("Ongoing", "Sanctioned"))
+        completed_projects = sum(1 for r in deduped_projects if r.get("normalized_status") == "Completed")
 
         prop_to_proj_indicator = round((funded_project_count / proposal_count * 100.0), 2) if proposal_count > 0 else 0.0
 
@@ -411,6 +422,9 @@ class ProjectsFundingAnalyticsRepository:
             "total_proposed_funding": total_proposed_funding,
             "funded_project_count": funded_project_count,
             "proposal_count": proposal_count,
+            "raw_project_submissions": len(all_projects),
+            "duplicate_project_groups": proj_dedupe_metrics["duplicate_project_groups"],
+            "co_authored_project_groups": proj_dedupe_metrics["co_authored_groups_count"],
             "average_project_amount": avg_project_amount,
             "average_proposal_amount": avg_proposal_amount,
             "external_funding_percentage": ext_funding_pct,
@@ -499,8 +513,10 @@ class ProjectsFundingAnalyticsRepository:
 
     def funding_agencies(self, filters: Dict[str, Any]) -> List[Dict[str, Any]]:
         """Endpoint 5: GET /funding-agencies"""
-        all_projects = self._get_all_projects(filters)
-        proposals = self._get_filtered_proposals(filters)
+        all_projects_raw = self._get_all_projects(filters)
+        proposals_raw = self._get_filtered_proposals(filters)
+        all_projects, _ = group_records_by_key(all_projects_raw, get_project_dedupe_key, "project")
+        proposals, _ = group_records_by_key(proposals_raw, get_project_dedupe_key, "proposal")
 
         proj_agencies = [normalize_funding_agency(r.get("agency")) for r in all_projects]
         prop_agencies = [normalize_funding_agency(r.get("agency")) for r in proposals]
@@ -520,6 +536,9 @@ class ProjectsFundingAnalyticsRepository:
             })
             agency_stats[ag]["funded_project_count"] += 1
             agency_stats[ag]["total_sanctioned_amount"] += r["amount"]
+            for c in r.get("contributors") or []:
+                if c.get("faculty_email"):
+                    agency_stats[ag]["faculty_set"].add(c["faculty_email"])
             if r.get("faculty_email"):
                 agency_stats[ag]["faculty_set"].add(r["faculty_email"])
 
@@ -535,6 +554,9 @@ class ProjectsFundingAnalyticsRepository:
             })
             agency_stats[ag]["proposal_count"] += 1
             agency_stats[ag]["total_proposed_amount"] += r["amount"]
+            for c in r.get("contributors") or []:
+                if c.get("faculty_email"):
+                    agency_stats[ag]["faculty_set"].add(c["faculty_email"])
             if r.get("faculty_email"):
                 agency_stats[ag]["faculty_set"].add(r["faculty_email"])
 
@@ -586,13 +608,15 @@ class ProjectsFundingAnalyticsRepository:
             active_fac_count = len(dept_active_fac.get(key, set()))
             p_rows = dept_projects.get(key, [])
             pr_rows = dept_proposals.get(key, [])
+            deduped_p, _ = group_records_by_key(p_rows, get_project_dedupe_key, "project")
+            deduped_pr, _ = group_records_by_key(pr_rows, get_project_dedupe_key, "proposal")
 
-            funded_project_count = len(p_rows)
-            proposal_count = len(pr_rows)
+            funded_project_count = len(deduped_p)
+            proposal_count = len(deduped_pr)
 
-            total_sanctioned_funding = round(sum(r["amount"] for r in p_rows), 2)
-            total_proposed_funding = round(sum(r["amount"] for r in pr_rows), 2)
-            external_funding = round(sum(r["amount"] for r in p_rows if r.get("is_external")), 2)
+            total_sanctioned_funding = round(sum(r["amount"] for r in deduped_p), 2)
+            total_proposed_funding = round(sum(r["amount"] for r in deduped_pr), 2)
+            external_funding = round(sum(r["amount"] for r in deduped_p if r.get("is_external")), 2)
 
             avg_project_amount = round(total_sanctioned_funding / funded_project_count, 2) if funded_project_count > 0 else 0.0
 
@@ -602,8 +626,8 @@ class ProjectsFundingAnalyticsRepository:
             pi_emails = {r["faculty_email"] for r in p_rows if r.get("normalized_role") == "Principal Investigator" and r.get("faculty_email")}
             principal_investigator_count = len(pi_emails)
 
-            ongoing_projects = sum(1 for r in p_rows if r.get("normalized_status") in ("Ongoing", "Sanctioned"))
-            completed_projects = sum(1 for r in p_rows if r.get("normalized_status") == "Completed")
+            ongoing_projects = sum(1 for r in deduped_p if r.get("normalized_status") in ("Ongoing", "Sanctioned"))
+            completed_projects = sum(1 for r in deduped_p if r.get("normalized_status") == "Completed")
 
             dept_items.append({
                 "school": school,
@@ -730,8 +754,8 @@ class ProjectsFundingAnalyticsRepository:
 
     def trends(self, filters: Dict[str, Any]) -> Dict[str, Any]:
         """Endpoint 8: GET /trends"""
-        all_projects = self._get_all_projects(filters)
-        proposals = self._get_filtered_proposals(filters)
+        all_projects, _ = group_records_by_key(self._get_all_projects(filters), get_project_dedupe_key, "project")
+        proposals, _ = group_records_by_key(self._get_filtered_proposals(filters), get_project_dedupe_key, "proposal")
 
         proj_by_year: Dict[str, Dict[str, Any]] = {}
         for r in all_projects:

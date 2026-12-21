@@ -629,12 +629,20 @@ class CustomAnalyticsRepository:
                     fac = faculty_map[em]
                     records.append({
                         "email": em,
+                        "faculty_email": em,
                         "school": fac["school"],
                         "department": fac["department"],
                         "designation": fac["designation"],
                         "category": cat_label,
                         "cat_metric": cat_metric,
                         "academic_year": yr or (eff_year or "Unspecified"),
+                        "title": title,
+                        "journal": str(row.get("journal") or row.get("journal_name") or "").strip(),
+                        "issn": str(row.get("issn") or row.get("doi") or "").strip(),
+                        "isbn": str(row.get("isbn") or "").strip(),
+                        "file_no": str(row.get("file_no") or row.get("file_number") or row.get("sanction_order_number") or "").strip(),
+                        "agency": str(row.get("agency") or row.get("funding_agency") or row.get("publisher") or row.get("organization") or "").strip(),
+                        "amount": amount,
                         "funding_amount": amount,
                     })
 
@@ -683,19 +691,68 @@ class CustomAnalyticsRepository:
                         amount = parse_safe_amount(item.get("amount")) if cat_metric == "project_count" else 0.0
                         records.append({
                             "email": em,
+                            "faculty_email": em,
                             "school": fac["school"],
                             "department": fac["department"],
                             "designation": fac["designation"],
                             "category": cat_label,
                             "cat_metric": cat_metric,
                             "academic_year": yr or (eff_year or "Unspecified"),
+                            "title": title,
+                            "journal": str(item.get("journal") or "").strip(),
+                            "issn": str(item.get("issn") or item.get("doi") or "").strip(),
+                            "isbn": str(item.get("isbn") or "").strip(),
+                            "file_no": str(item.get("fileNo") or item.get("file_no") or "").strip(),
+                            "agency": str(item.get("agency") or item.get("publisher") or item.get("organization") or "").strip(),
+                            "amount": amount,
                             "funding_amount": amount,
                         })
 
-        buckets: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        # Co-Authored Entity Resolution: deduplicate co-authored entries within each bucket per category
+        # so institutional/school/department charts never double-count the same joint paper or ₹ grant!
+        from app.utils.deduplication import (
+            get_book_dedupe_key,
+            get_conference_dedupe_key,
+            get_journal_dedupe_key,
+            get_patent_dedupe_key,
+            get_project_dedupe_key,
+            group_records_by_key,
+            load_verified_doi_map,
+        )
+
+        verified_dois = load_verified_doi_map(self.db)
+        key_fn_by_cat = {
+            "Journals": (get_journal_dedupe_key, "journal"),
+            "Books": (get_book_dedupe_key, "book"),
+            "Patents": (get_patent_dedupe_key, "patent"),
+            "Projects": (get_project_dedupe_key, "project"),
+            "Conferences": (get_conference_dedupe_key, "conference"),
+        }
+
+        raw_buckets: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         for rec in records:
             key = str(rec.get(spec.group_by) or "Unassigned").strip() or "Unassigned"
-            buckets[key].append(rec)
+            raw_buckets[key].append(rec)
+
+        buckets: Dict[str, List[Dict[str, Any]]] = {}
+        for b_key, b_rows in raw_buckets.items():
+            by_cat: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+            for r in b_rows:
+                by_cat[r["category"]].append(r)
+            deduped_bucket: List[Dict[str, Any]] = []
+            for cat_lbl, cat_rows in by_cat.items():
+                if cat_lbl in key_fn_by_cat:
+                    k_fn, c_name = key_fn_by_cat[cat_lbl]
+                    grouped_cat, _ = group_records_by_key(
+                        cat_rows, k_fn, c_name, verified_dois=verified_dois
+                    )
+                    for g in grouped_cat:
+                        if cat_lbl == "Projects":
+                            g["funding_amount"] = float(g.get("amount") or g.get("funding_amount") or 0.0)
+                    deduped_bucket.extend(grouped_cat)
+                else:
+                    deduped_bucket.extend(cat_rows)
+            buckets[b_key] = deduped_bucket
 
         def _metric_fn(items: List[Dict[str, Any]]) -> float:
             m = spec.metric
