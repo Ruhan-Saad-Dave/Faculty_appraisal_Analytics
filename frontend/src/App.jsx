@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import AnalyticsLogin from './pages/AnalyticsLogin'
 import ResearchAnalyticsDashboard from './pages/ResearchAnalyticsDashboard'
+import AnalyticsSupportChat from './components/AnalyticsSupportChat'
 import { hrAnalyticsApi } from './services/hrAnalyticsApi'
 import { consumeKeycloakCallbackIfPresent } from './services/ssoService'
 import './App.css'
@@ -106,7 +107,12 @@ function App() {
     return <AnalyticsLogin onLogin={handleLogin} initialError={authState.authError} />
   }
 
-  return <ResearchAnalyticsDashboard user={authState.profile} onLogout={handleLogout} />
+  return (
+    <>
+      <ResearchAnalyticsDashboard user={authState.profile} onLogout={handleLogout} />
+      <AnalyticsSupportChat user={authState.profile} />
+    </>
+  )
 }
 
 export default App
