@@ -109,6 +109,9 @@ export default function AnalyticsSupportChat({ user }) {
               </div>
             ))}
           </div>
+          <div style={{ fontSize: 10, color: '#94a3b8', textAlign: 'center', padding: '8px 12px', borderTop: '1px solid rgba(148,163,184,0.18)', lineHeight: 1.35 }}>
+            AI responses may not always be accurate. Please verify important metrics or contact HR / the System Administrator if you have doubts.
+          </div>
         </div>
       )}
     </>
